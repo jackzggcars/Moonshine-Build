@@ -6,10 +6,10 @@
 //! shared slots and mixed access. Compare median elapsed_ms and failed
 //! try-lock counts across modes within each pattern. This measures CPU
 //! lock contention only. Two warm-up rounds are excluded from the CSV.
-// Compare the actual Larp 64-stripe map with Darner-derived 1024/16384 caps.
+// Compare the actual Moonshine 64-stripe map with Darner-derived 1024/16384 caps.
 // Adapted from Darner scripts/rtx3070/descriptor_locks.rs.
 #[allow(dead_code)]
-#[path = "../crates/larp-gpu/src/descriptor/host/stripes.rs"]
+#[path = "../crates/moonshine-gpu/src/descriptor/host/stripes.rs"]
 mod plan;
 use std::{
     hint::black_box,

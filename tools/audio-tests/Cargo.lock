@@ -3,15 +3,15 @@
 version = 4
 
 [[package]]
-name = "larp-audio-tests"
+name = "moonshine-audio-tests"
 version = "0.0.0"
 dependencies = [
- "larp-formats",
+ "moonshine-formats",
  "tracing",
 ]
 
 [[package]]
-name = "larp-formats"
+name = "moonshine-formats"
 version = "0.1.0"
 
 [[package]]

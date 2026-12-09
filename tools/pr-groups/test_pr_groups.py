@@ -56,7 +56,7 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(info["files"], set())
 
     def test_hub_noise_and_other_bases_do_not_link(self):
-        hub = "crates/larp-gpu/src/host.rs"
+        hub = "crates/moonshine-gpu/src/host.rs"
         prs = [pr(n, files=[hub, "docs/x.md", "Cargo.toml"]) for n in range(1, pr_groups.HUB_LIMIT + 2)]
         prs += [pr(100, files=["src/only.rs"], base="amd-test"), pr(101, files=["src/only.rs"])]
         self.assertEqual(pr_groups.find_links(prs), {})

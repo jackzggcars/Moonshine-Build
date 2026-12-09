@@ -5,7 +5,7 @@
 library only, no title, GPU or PresentMon.
 
 `analyze.py` (optional, Python 3.10+, standard library only) checks one run's evidence and writes a redacted
-`<tag>.report.json` (schema `larp-measure-report@1`, see `report.schema.json`) plus a short `<tag>.summary.md`
+`<tag>.report.json` (schema `moonshine-measure-report@1`, see `report.schema.json`) plus a short `<tag>.summary.md`
 that is safe to review before attaching. It never starts the title and never parses or runs a game file. The
 identity hashes (`--game`, `--save`, ...) read the whole files you name, locally; only their SHA-256 digests go into
 the report.
@@ -13,7 +13,7 @@ the report.
 ```powershell
 python tools\measure\analyze.py --summary measure-out\main-1.summary.json `
   --scene-id town --measure-sec 300 --presentmon-exit 0 `
-  --game D:\game\<title>.exe --save D:\larp-measure\data\<title id>\saves\<save> `
+  --game D:\game\<title>.exe --save D:\moonshine-measure\data\<title id>\saves\<save> `
   --presentmon C:\tools\PresentMon.exe
 ```
 

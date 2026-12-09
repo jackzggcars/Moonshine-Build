@@ -50,8 +50,8 @@ jobs:
             // GitHub returns at most 3,000 files, even with pagination.
             const filesComplete = files.length >= pr.changed_files;
             const reviewPaths = files.flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
-            const isShaderPath = name => name.startsWith('crates/larp-shader/') ||
-              name.startsWith('shaders/') || name === 'crates/larp-gpu/src/shader_cache.rs';
+            const isShaderPath = name => name.startsWith('crates/moonshine-shader/') ||
+              name.startsWith('shaders/') || name === 'crates/moonshine-gpu/src/shader_cache.rs';
             const touchesShader = reviewPaths.some(isShaderPath);
             const touchesBlobs = reviewPaths.some(n => n.includes('pipeline/blobs'));
             const touchesLinux = reviewPaths.some(n => n.startsWith('linux/'));
@@ -87,7 +87,7 @@ jobs:
             }
 
             const notes = [];
-            if (touchesShader) notes.push('- **Cache impact:** changes the shader translator, replacement shaders, or `crates/larp-gpu/src/shader_cache.rs`. Classify as **PARTIAL or FULL** for milestone batching.');
+            if (touchesShader) notes.push('- **Cache impact:** changes the shader translator, replacement shaders, or `crates/moonshine-gpu/src/shader_cache.rs`. Classify as **PARTIAL or FULL** for milestone batching.');
             else if (filesComplete) notes.push('- **Cache impact:** `NONE` (no shader translator, replacement shader, or GPU shader cache files changed).');
             else notes.push('- **Cache impact:** the changed-file list is incomplete. Please classify the cache impact manually.');
             if (touchesBlobs) notes.push('- **Review gate:** modifies `pipeline/blobs*` — requires admin review to preserve PR #376 scoping.');
@@ -96,13 +96,13 @@ jobs:
             else if (!filesComplete) notes.push('- **Security gate:** incomplete file list. An admin review is required to check changes under `.github/`.');
             if (totalLines > 800) notes.push(`- **Large PR (${totalLines} lines across ${files.length} files):** please consider splitting into focused PRs for faster review and clean bisecting.`);
 
-            // New LARP_* settings: every one should have a line in docs/environment-variables.md.
+            // New MOONSHINE_* settings: every one should have a line in docs/environment-variables.md.
             const added = new Set();
             for (const f of files) {
               if (!f.filename.endsWith('.rs') || !f.patch) continue;
               for (const line of f.patch.split('\n')) {
                 if (!line.startsWith('+')) continue;
-                for (const m of line.matchAll(/"(LARP_[A-Z0-9_]+)"/g)) added.add(m[1]);
+                for (const m of line.matchAll(/"(MOONSHINE_[A-Z0-9_]+)"/g)) added.add(m[1]);
               }
             }
             if (added.size) {
@@ -115,11 +115,11 @@ jobs:
               const missing = [...added].filter(v => !documented.includes(v) && !docPatch.includes(v)).sort();
               if (missing.length) {
                 const shown = missing.slice(0, 12).map(v => `\`${v}\``).join(', ') + (missing.length > 12 ? `, and ${missing.length - 12} more` : '');
-                notes.push(`- **Settings:** reads ${missing.length} \`LARP_\` setting(s) not in \`docs/environment-variables.md\`: ${shown}. Document each one, or drop the ones only needed while developing.`);
+                notes.push(`- **Settings:** reads ${missing.length} \`MOONSHINE_\` setting(s) not in \`docs/environment-variables.md\`: ${shown}. Document each one, or drop the ones only needed while developing.`);
               }
             }
 
-            const marker = '<!-- larp-pr-guardrails -->';
+            const marker = '<!-- moonshine-pr-guardrails -->';
             const body = `${marker}\n### Automated PR Summary\n${notes.join('\n')}`;
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner,

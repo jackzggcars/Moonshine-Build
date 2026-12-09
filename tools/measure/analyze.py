@@ -32,7 +32,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 
-SCHEMA_ID = "larp-measure-report@1"
+SCHEMA_ID = "moonshine-measure-report@1"
 EXIT_PASS = 0
 EXIT_FAIL = 1
 EXIT_INCONCLUSIVE = 2
@@ -72,7 +72,7 @@ _KNOWN_LINES = (
     "console ",
 )
 _VERSION_KEYS = frozenset({
-    "driver", "windows_build", "presentmon_version", "game_version", "larp_version",
+    "driver", "windows_build", "presentmon_version", "game_version", "moonshine_version",
 })
 
 
@@ -503,12 +503,12 @@ def decide(
 
     if log_error:
         flags.append(log_error)
-        evidence.append("the larp log could not be read")
+        evidence.append("the moonshine log could not be read")
         return "inconclusive", flags, evidence
 
     if not log_signals.get("recognized"):
         flags.append("unknown_log_format")
-        evidence.append("the log is empty or not in a recognized larp log format")
+        evidence.append("the log is empty or not in a recognized moonshine log format")
         return "inconclusive", flags, evidence
 
     if presentmon_exit is not None and presentmon_exit != 0:
@@ -591,8 +591,8 @@ def build_report(
     csv_seconds: float | None = None,
 ) -> dict:
     tag = summary.get("tag") if isinstance(summary.get("tag"), str) else summary_path.name.replace(".summary.json", "")
-    larp_value = summary.get("larp")
-    larp_path = Path(larp_value) if isinstance(larp_value, str) and larp_value else None
+    moonshine_value = summary.get("moonshine")
+    moonshine_path = Path(moonshine_value) if isinstance(moonshine_value, str) and moonshine_value else None
     env_value = summary.get("env")
     env: dict = {}
     if isinstance(env_value, dict):
@@ -604,9 +604,9 @@ def build_report(
     env = _sanitize(env)
 
     identity = {
-        "larp_sha256": sha256_file(larp_path),
+        "moonshine_sha256": sha256_file(moonshine_path),
         # The capture is from Windows; PureWindowsPath names it the same on any OS the report is made on.
-        "larp_name": PureWindowsPath(larp_value).name if larp_path else None,
+        "moonshine_name": PureWindowsPath(moonshine_value).name if moonshine_path else None,
         "game_sha256": sha256_file(game_path),
         "save_sha256": sha256_file(save_path),
         "settings_sha256": sha256_file(settings_path),
@@ -680,8 +680,8 @@ def _minimal_report(tag: str, status: str, flags: list[str], evidence: list[str]
         "status": status,
         "exit_code": EXIT_FOR_STATUS[status],
         "identity": {
-            "larp_sha256": None,
-            "larp_name": None,
+            "moonshine_sha256": None,
+            "moonshine_name": None,
             "game_sha256": None,
             "save_sha256": None,
             "settings_sha256": None,
@@ -742,7 +742,7 @@ def write_summary_md(path: Path, report: dict) -> None:
         return "n/a" if not digest else digest[:12]
 
     lines = [
-        "# larp measurement report",
+        "# moonshine measurement report",
         "",
         f"- tag: {report.get('tag')}",
         f"- scene: {report.get('scene_id') or 'n/a'}",
@@ -750,7 +750,7 @@ def write_summary_md(path: Path, report: dict) -> None:
         f"- reason: {capture.get('reason') or 'n/a'}",
         f"- valid: {capture.get('valid')}",
         f"- duration: {capture.get('seconds')} s",
-        f"- larp: {identity.get('larp_name') or 'n/a'} ({short(identity.get('larp_sha256'))})",
+        f"- moonshine: {identity.get('moonshine_name') or 'n/a'} ({short(identity.get('moonshine_sha256'))})",
         "",
         "## Metrics (observations, not gates)",
         "",
@@ -794,14 +794,14 @@ def _run(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="analyze.py",
         description=(
-            "Read one tools/measure run (summary, PresentMon CSV and larp log), "
+            "Read one tools/measure run (summary, PresentMon CSV and moonshine log), "
             "check the evidence, and write a redacted report.json plus summary.md. "
             "Exits 0 pass, 1 fail, 2 inconclusive."
         ),
     )
     parser.add_argument("--summary", required=True, help="<tag>.summary.json from Measure-Scene.ps1")
     parser.add_argument("--csv", help="PresentMon CSV (default: <tag>.presentmon.csv beside the summary)")
-    parser.add_argument("--log", help="larp log (default: <tag>.log beside the summary)")
+    parser.add_argument("--log", help="moonshine log (default: <tag>.log beside the summary)")
     parser.add_argument("--report", help="output report.json (default: <tag>.report.json)")
     parser.add_argument("--summary-md", help="output summary.md (default: <tag>.summary.md)")
     parser.add_argument("--scene-id", help="stable scene name for comparable reports")

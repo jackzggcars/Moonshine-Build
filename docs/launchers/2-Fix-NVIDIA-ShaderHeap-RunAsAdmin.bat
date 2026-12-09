@@ -1,8 +1,8 @@
 @echo off
 setlocal
-title Larp - Step 2: Fix NVIDIA Shader Heap (Run as Administrator)
-set "LARP_ROOT=%~dp0"
-if "%LARP_ROOT:~-1%"=="\" set "LARP_ROOT=%LARP_ROOT:~0,-1%"
+title Moonshine - Step 2: Fix NVIDIA Shader Heap (Run as Administrator)
+set "MOONSHINE_ROOT=%~dp0"
+if "%MOONSHINE_ROOT:~-1%"=="\" set "MOONSHINE_ROOT=%MOONSHINE_ROOT:~0,-1%"
 
 net session >nul 2>&1
 if errorlevel 1 (
@@ -16,7 +16,7 @@ if errorlevel 1 (
 )
 
 echo ====================================================================
-echo  STEP 2: Set NVIDIA Driver Shader Heap for larp.exe (prevents 0x887A0005)
+echo  STEP 2: Set NVIDIA Driver Shader Heap for moonshine.exe (prevents 0x887A0005)
 echo ====================================================================
 echo.
 echo  Choose your GPU VRAM size:
@@ -31,11 +31,11 @@ if errorlevel 2 (
 )
 
 echo.
-echo Applying NVIDIA profile (%HEAP_MB% MiB) to "%LARP_ROOT%\bin\larp.exe"...
-"%LARP_ROOT%\bin\larp.exe" nv-profile --mb %HEAP_MB%
+echo Applying NVIDIA profile (%HEAP_MB% MiB) to "%MOONSHINE_ROOT%\bin\moonshine.exe"...
+"%MOONSHINE_ROOT%\bin\moonshine.exe" nv-profile --mb %HEAP_MB%
 echo.
 echo Verifying current status:
-"%LARP_ROOT%\bin\larp.exe" nv-profile
+"%MOONSHINE_ROOT%\bin\moonshine.exe" nv-profile
 echo.
 echo Done! Now launch one of the Play .bat files normally (NOT as administrator).
 echo.

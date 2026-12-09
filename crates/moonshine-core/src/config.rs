@@ -1,0 +1,305 @@
+//! Where the user's files live: each from its environment variable, else
+//! the default.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::policy::ensure_outside_repo;
+
+#[derive(Debug, Default, Clone)]
+pub struct Config {
+    /// The user's dump of the title (`MOONSHINE_GAME_DIR`).
+    pub game_dir: Option<PathBuf>,
+    /// Root for all derived data (`MOONSHINE_CACHE_DIR`). Always outside the
+    /// repository.
+    pub cache_dir: PathBuf,
+    /// What titles write and must keep, persistent local storage
+    /// (`MOONSHINE_DATA_DIR`). Never inside the cache, which may be deleted at
+    /// any time.
+    pub data_dir: PathBuf,
+}
+
+impl Config {
+    /// Loads configuration from the environment.
+    pub fn load() -> Result<Self> {
+        let cache_dir = env_path("MOONSHINE_CACHE_DIR").map_or_else(|| default_dir("cache"), Ok)?;
+        let data_dir = env_path("MOONSHINE_DATA_DIR").map_or_else(|| default_dir("data"), Ok)?;
+        Ok(Config { game_dir: env_path("MOONSHINE_GAME_DIR"), cache_dir, data_dir })
+    }
+
+    /// Returns `<cache>/<sub>`, creating it, after checking that it is outside the source tree.
+    pub fn cache_subdir(&self, sub: &str) -> Result<PathBuf> {
+        subdir(&self.cache_dir, sub)
+    }
+
+    /// Returns `<data>/<sub>`, creating it, after checking that it is outside the source tree.
+    pub fn data_subdir(&self, sub: &str) -> Result<PathBuf> {
+        subdir(&self.data_dir, sub)
+    }
+}
+
+fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
+    let dir = root.join(sub);
+    ensure_outside_repo(&dir)?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    Ok(dir)
+}
+
+/// What asked for a pipelines folder other than `<cache>/pipelines`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PipelinesFrom {
+    /// `MOONSHINE_PIPELINE_CACHE_DIR`.
+    Env,
+    /// `pipeline_cache_dir` in the title's settings file.
+    Settings,
+}
+
+/// The pipelines folder asked for and what asked: the environment's
+/// (`MOONSHINE_PIPELINE_CACHE_DIR`) before the settings file's
+/// (`pipeline_cache_dir`). An empty value, or `default` in the file, asks
+/// for none: `<cache>/pipelines` is then the folder.
+pub fn pipelines_override(env: Option<&OsStr>, setting: Option<&str>) -> Option<(PathBuf, PipelinesFrom)> {
+    // Surrounding spaces and quotes go, as cmd keeps them (`set X="D:\a b"`);
+    // a value that is no Unicode is taken as it is.
+    let env = env.map(|v| v.to_str().map_or(v, |s| OsStr::new(unquoted(s))));
+    if let Some(dir) = env.filter(|v| !v.is_empty()) {
+        return Some((PathBuf::from(dir), PipelinesFrom::Env));
+    }
+    let dir = setting
+        .map(unquoted)
+        .filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("default"))?;
+    Some((PathBuf::from(dir), PipelinesFrom::Settings))
+}
+
+fn unquoted(value: &str) -> &str {
+    value.trim().trim_matches('"').trim()
+}
+
+/// The path variable `name` as [`Config::load`] reads it ([`env_path_value`]):
+/// `None` when unset, or empty once its spaces and quotes are gone.
+pub fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).and_then(|v| env_path_value(&v))
+}
+
+/// An environment value as a path: surrounding spaces and quotes go, as cmd
+/// keeps them (`set MOONSHINE_CACHE_DIR="D:\my cache"`); a value that is no
+/// Unicode is taken as it is. Empty after that, as unset.
+fn env_path_value(v: &OsStr) -> Option<PathBuf> {
+    let v = v.to_str().map_or(v, |s| OsStr::new(unquoted(s)));
+    if v.is_empty() { None } else { Some(PathBuf::from(v)) }
+}
+
+/// Returns `dir` as an absolute path, creating it, after checking that it is
+/// outside the source tree: a cache folder kept elsewhere than under the
+/// cache's root.
+pub fn cache_dir_at(dir: &Path) -> Result<PathBuf> {
+    let dir = std::path::absolute(dir).with_context(|| format!("resolving {}", dir.display()))?;
+    ensure_outside_repo(&dir)?;
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    Ok(dir)
+}
+
+/// `%LOCALAPPDATA%/moonshine/<name>` (elsewhere the XDG or home cache).
+fn default_dir(name: &str) -> Result<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .context("cannot determine a user directory; set MOONSHINE_CACHE_DIR and MOONSHINE_DATA_DIR")?;
+    Ok(home_in(&base).join(name))
+}
+
+/// The project's own folder under `base`: `moonshine`. A folder of the name
+/// the project had before (`larp`, with the saves, the caches and the
+/// upscalers' DLLs) is renamed to it the first time, where no `moonshine`
+/// folder is there yet; if it cannot be renamed (a file in it is open), the
+/// old folder is used as it is.
+fn home_in(base: &Path) -> PathBuf {
+    let home = base.join("moonshine");
+    let old = base.join(OLD_NAME);
+    if home.exists() || !old.is_dir() {
+        return home;
+    }
+    match std::fs::rename(&old, &home) {
+        Ok(()) => {
+            println!("data           {} moved to {} (the project's new name)", old.display(), home.display());
+            home
+        }
+        Err(e) => {
+            println!("data           {} kept: it could not be moved to {} ({e})", old.display(), home.display());
+            old
+        }
+    }
+}
+
+/// The project's name before Moonshine Build, as its folder and variables had it.
+const OLD_NAME: &str = concat!("la", "rp");
+
+/// Every variable of the old prefix (`<OLD>_X`) the environment sets is
+/// also set as `MOONSHINE_X` where that is not set itself, so launchers and
+/// scripts written for the old name keep working. Call first in `main`,
+/// before any other thread starts.
+pub fn adopt_old_variables() {
+    let old_prefix = format!("{}_", OLD_NAME.to_ascii_uppercase());
+    let adopted: Vec<_> = std::env::vars_os()
+        .filter_map(|(k, v)| {
+            let rest = k.to_str()?.strip_prefix(&old_prefix)?.to_owned();
+            let new = format!("MOONSHINE_{rest}");
+            std::env::var_os(&new).is_none().then_some((new, v))
+        })
+        .collect();
+    for (new, v) in adopted {
+        // SAFETY: called first in `main`, before any other thread exists.
+        unsafe { std::env::set_var(new, v) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_folder_becomes_the_new_one_once() {
+        let base = std::env::temp_dir().join(format!("moonshine-home-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(OLD_NAME).join("data")).unwrap();
+        std::fs::write(base.join(OLD_NAME).join("data").join("save"), b"kept").unwrap();
+        let home = home_in(&base);
+        assert_eq!(home, base.join("moonshine"));
+        assert_eq!(std::fs::read(home.join("data").join("save")).unwrap(), b"kept");
+        assert!(!base.join(OLD_NAME).exists());
+        // With the new folder there, an old one is left alone.
+        std::fs::create_dir_all(base.join(OLD_NAME)).unwrap();
+        assert_eq!(home_in(&base), base.join("moonshine"));
+        assert!(base.join(OLD_NAME).exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn env(v: &str) -> Option<&OsStr> {
+        Some(OsStr::new(v))
+    }
+
+    #[test]
+    fn neither_asks_for_no_pipelines_folder() {
+        assert_eq!(pipelines_override(None, None), None);
+    }
+
+    #[test]
+    fn the_environment_names_the_pipelines_folder() {
+        assert_eq!(
+            pipelines_override(env(r"D:\pso"), None),
+            Some((PathBuf::from(r"D:\pso"), PipelinesFrom::Env))
+        );
+    }
+
+    #[test]
+    fn the_settings_file_names_the_pipelines_folder() {
+        assert_eq!(
+            pipelines_override(None, Some(r"E:\moonshine\pipelines")),
+            Some((PathBuf::from(r"E:\moonshine\pipelines"), PipelinesFrom::Settings))
+        );
+    }
+
+    #[test]
+    fn the_environment_wins_over_the_settings_file() {
+        assert_eq!(
+            pipelines_override(env(r"D:\pso"), Some(r"E:\moonshine\pipelines")),
+            Some((PathBuf::from(r"D:\pso"), PipelinesFrom::Env))
+        );
+    }
+
+    #[test]
+    fn an_empty_environment_value_is_as_unset() {
+        assert_eq!(pipelines_override(env(""), None), None);
+        assert_eq!(
+            pipelines_override(env(""), Some(r"E:\moonshine\pipelines")),
+            Some((PathBuf::from(r"E:\moonshine\pipelines"), PipelinesFrom::Settings))
+        );
+    }
+
+    #[test]
+    fn default_or_nothing_in_the_settings_file_is_as_unset() {
+        for nothing in ["", "   ", "default", "Default", " default ", "\"\""] {
+            assert_eq!(pipelines_override(None, Some(nothing)), None, "{nothing:?}");
+        }
+        assert_eq!(
+            pipelines_override(env(r"D:\pso"), Some("default")),
+            Some((PathBuf::from(r"D:\pso"), PipelinesFrom::Env))
+        );
+    }
+
+    #[test]
+    fn the_settings_file_value_is_trimmed_and_unquoted() {
+        assert_eq!(
+            pipelines_override(None, Some("  \"E:\\my cache\\pipelines\" ")),
+            Some((PathBuf::from(r"E:\my cache\pipelines"), PipelinesFrom::Settings))
+        );
+    }
+
+    /// cmd keeps the quotes of `set MOONSHINE_PIPELINE_CACHE_DIR="D:\my pso"` and
+    /// the space before `&&`; the variable is read as the file's value is.
+    #[test]
+    fn the_environment_value_is_trimmed_and_unquoted() {
+        for value in ["\"D:\\my pso\"", "D:\\my pso ", " \"D:\\my pso\" "] {
+            assert_eq!(
+                pipelines_override(env(value), None),
+                Some((PathBuf::from(r"D:\my pso"), PipelinesFrom::Env)),
+                "{value:?}"
+            );
+        }
+        // Quotes alone are as unset.
+        assert_eq!(pipelines_override(env("\"\""), None), None);
+    }
+
+    /// A plain, unquoted value passes through byte-identical.
+    #[test]
+    fn a_plain_environment_value_is_taken_as_it_is() {
+        assert_eq!(env_path_value(OsStr::new(r"D:\pso")), Some(PathBuf::from(r"D:\pso")));
+    }
+
+    /// cmd keeps the quotes of `set MOONSHINE_CACHE_DIR="D:\my pso"`; the value is
+    /// read as `pipelines_override` reads it, and quotes alone are as unset.
+    #[test]
+    fn an_environment_path_value_is_trimmed_and_unquoted() {
+        assert_eq!(
+            env_path_value(OsStr::new("\"D:\\my pso\"")),
+            Some(PathBuf::from(r"D:\my pso"))
+        );
+        assert_eq!(env_path_value(OsStr::new("\"\"")), None);
+    }
+
+    /// A folder of this test's own under the system's temporary folder.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("moonshine-core-config-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_cache_folder_elsewhere_is_created_and_absolute() {
+        let root = scratch("made");
+        let made = cache_dir_at(&root.join("a").join("pipelines")).expect("a folder under the temporary folder");
+        assert!(made.is_absolute());
+        assert!(made.is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_cache_folder_that_cannot_be_made_is_refused() {
+        let root = scratch("refused");
+        std::fs::create_dir_all(&root).expect("the scratch folder");
+        let file = root.join("a-file");
+        std::fs::write(&file, b"").expect("the scratch file");
+        assert!(cache_dir_at(&file.join("pipelines")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_cache_folder_inside_the_source_tree_is_refused() {
+        let inside = Path::new(env!("CARGO_MANIFEST_DIR")).join("pipelines-never-made");
+        assert!(cache_dir_at(&inside).is_err());
+        assert!(!inside.exists());
+    }
+}

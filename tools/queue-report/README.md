@@ -1,6 +1,6 @@
 # When recording and submission happen
 
-Enable LARP_CARD_TIMES=1 and pass the log and a UTC interval to Python 3.9+.
+Enable MOONSHINE_CARD_TIMES=1 and pass the log and a UTC interval to Python 3.9+.
 The start is inclusive and the end is exclusive. Output is JSON on stdout.
 
     python queue_timing.py run.log 2026-01-01T12:00:00 2026-01-01T12:02:00

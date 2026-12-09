@@ -112,12 +112,12 @@ jobs:
 
           if [ -d "$HOME/.radicle/storage/z2nvNqdyYH5xcH1zYiBKDdUS7C2cn" ]; then
             rad checkout "$RAD_RID" --no-confirm || true
-            cd larp
+            cd moonshine
           else
             cloned=0
             for peer in "$KEDR_SEED" "$IRIS_SEED" "$ROSA_SEED" "$LIW_SEED" "$BRAVO_SEED"; do
               nid="${peer%%@*}"
-              if rad clone "$RAD_RID" larp --seed "$nid" --timeout 180sec; then
+              if rad clone "$RAD_RID" moonshine --seed "$nid" --timeout 180sec; then
                 cloned=1
                 break
               fi
@@ -126,7 +126,7 @@ jobs:
               echo "::error::Failed to clone $RAD_RID from any configured seed."
               exit 1
             fi
-            cd larp
+            cd moonshine
           fi
 
           git remote remove github 2>/dev/null || true

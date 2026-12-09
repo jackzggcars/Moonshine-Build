@@ -206,21 +206,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
-name = "larp"
+name = "moonshine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
  "clap",
  "iced-x86",
- "larp-core",
- "larp-game",
- "larp-gpu",
- "larp-hle",
- "larp-loader",
- "larp-pe",
- "larp-shader",
- "larp-tracy",
+ "moonshine-core",
+ "moonshine-game",
+ "moonshine-gpu",
+ "moonshine-hle",
+ "moonshine-loader",
+ "moonshine-pe",
+ "moonshine-shader",
+ "moonshine-tracy",
  "memchr",
  "mimalloc",
  "tracing",
@@ -229,7 +229,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "larp-core"
+name = "moonshine-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -239,16 +239,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "larp-formats"
+name = "moonshine-formats"
 version = "0.1.0"
 
 [[package]]
-name = "larp-game"
+name = "moonshine-game"
 version = "0.1.0"
 dependencies = [
- "larp-core",
- "larp-formats",
- "larp-loader",
+ "moonshine-core",
+ "moonshine-formats",
+ "moonshine-loader",
  "memchr",
  "thiserror",
  "tracing",
@@ -257,17 +257,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "larp-gpu"
+name = "moonshine-gpu"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
  "cc",
- "larp-core",
- "larp-formats",
- "larp-pipeline",
- "larp-shader",
- "larp-tracy",
+ "moonshine-core",
+ "moonshine-formats",
+ "moonshine-pipeline",
+ "moonshine-shader",
+ "moonshine-tracy",
  "tracing",
  "windows",
  "windows-sys",
@@ -275,17 +275,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "larp-hle"
+name = "moonshine-hle"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "larp-core",
- "larp-formats",
- "larp-game",
- "larp-gpu",
- "larp-loader",
- "larp-pe",
- "larp-tracy",
+ "moonshine-core",
+ "moonshine-formats",
+ "moonshine-game",
+ "moonshine-gpu",
+ "moonshine-loader",
+ "moonshine-pe",
+ "moonshine-tracy",
  "opus-pure",
  "tracing",
  "windows",
@@ -294,22 +294,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "larp-loader"
+name = "moonshine-loader"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
  "iced-x86",
- "larp-core",
- "larp-pe",
- "larp-tracy",
+ "moonshine-core",
+ "moonshine-pe",
+ "moonshine-tracy",
  "thiserror",
  "tracing",
  "windows-sys",
 ]
 
 [[package]]
-name = "larp-pe"
+name = "moonshine-pe"
 version = "0.1.0"
 dependencies = [
  "object",
@@ -317,22 +317,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "larp-pipeline"
+name = "moonshine-pipeline"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
- "larp-core",
- "larp-tracy",
+ "moonshine-core",
+ "moonshine-tracy",
  "tracing",
 ]
 
 [[package]]
-name = "larp-shader"
+name = "moonshine-shader"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "larp-tracy",
+ "moonshine-tracy",
  "thiserror",
  "windows",
  "windows-sys",
@@ -340,7 +340,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "larp-tracy"
+name = "moonshine-tracy"
 version = "0.1.0"
 dependencies = [
  "tracy-client",

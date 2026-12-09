@@ -1,10 +1,10 @@
 @echo off
 setlocal
-title Larp - Optional: exclude the pipeline cache from Windows Defender (Run as Administrator)
-set "LARP_ROOT=%~dp0"
-if "%LARP_ROOT:~-1%"=="\" set "LARP_ROOT=%LARP_ROOT:~0,-1%"
-set "PIPELINES=%LARP_ROOT%\cache\pipelines"
-if not "%LARP_PIPELINE_CACHE_DIR%"=="" set "PIPELINES=%LARP_PIPELINE_CACHE_DIR%"
+title Moonshine - Optional: exclude the pipeline cache from Windows Defender (Run as Administrator)
+set "MOONSHINE_ROOT=%~dp0"
+if "%MOONSHINE_ROOT:~-1%"=="\" set "MOONSHINE_ROOT=%MOONSHINE_ROOT:~0,-1%"
+set "PIPELINES=%MOONSHINE_ROOT%\cache\pipelines"
+if not "%MOONSHINE_PIPELINE_CACHE_DIR%"=="" set "PIPELINES=%MOONSHINE_PIPELINE_CACHE_DIR%"
 
 net session >nul 2>&1
 if errorlevel 1 (

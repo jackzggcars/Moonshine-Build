@@ -33,11 +33,11 @@ async function classify(files, changedFiles = files.length) {
   return result;
 }
 
-const cache = 'crates/larp-gpu/src/shader_cache.rs';
+const cache = 'crates/moonshine-gpu/src/shader_cache.rs';
 for (const [name, file, affectsCache] of [
   ['GPU shader cache implementation', { filename: cache }, true],
   ['implementation renamed away', { filename: 'moved.rs', previous_filename: cache }, true],
-  ['shader translator', { filename: 'crates/larp-shader/src/lib.rs' }, true],
+  ['shader translator', { filename: 'crates/moonshine-shader/src/lib.rs' }, true],
   ['replacement shader', { filename: 'shaders/replace/example.hlsl' }, true],
   ['similarly named GPU file', { filename: cache + '.bak' }, false],
 ]) {
@@ -64,7 +64,7 @@ test('a known shader change is sufficient even if more files are missing', async
 });
 
 for (const [name, protectedPath, expectedGate] of [
-  ['pipeline blobs', 'crates/larp-gpu/src/pipeline/blobs.rs', '**Review gate:**'],
+  ['pipeline blobs', 'crates/moonshine-gpu/src/pipeline/blobs.rs', '**Review gate:**'],
   ['GitHub configuration', '.github/workflows/ci.yml', '**Security gate:**'],
 ]) {
   test(name + ' requires admin review when renamed away', async () => {
@@ -81,7 +81,7 @@ test('a file renamed out of linux keeps the linux-proton label', async () => {
 test('an incomplete file list requires both admin reviews for unreported paths', async () => {
   const changes = [
     { filename: 'README.md' },
-    { filename: 'crates/larp-gpu/src/pipeline/blobs.rs' },
+    { filename: 'crates/moonshine-gpu/src/pipeline/blobs.rs' },
     { filename: '.github/workflows/ci.yml' },
   ];
   const { summary } = await classify(changes.slice(0, 1), changes.length);
