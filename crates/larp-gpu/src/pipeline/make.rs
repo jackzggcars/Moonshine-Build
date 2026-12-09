@@ -2024,11 +2024,24 @@ fn worker_count() -> (usize, usize) {
         None => None,
     };
     let (workers, while_held) = match asked {
-        Some(n) => (n, n),
+        Some(n) => asked_workers_for(n, default),
         None => (default, hold_workers_for(logical, ram_gib)),
     };
     tracing::info!(workers, while_held, logical, ram_gib = ?ram_gib, "host pipeline workers: started");
     (workers, while_held)
+}
+
+/// The counts for an asked number `n` of workers: all `n` while the title
+/// is held at its menu, but no more than the PC's default (`default`,
+/// [`default_workers_for`]) once play begins. In play the title's own
+/// threads need the processors: on 12 threads and 16 GB, `high` (nine
+/// compile threads, each a driver compile of 400-600 MB) kept nine threads
+/// busy beside the title's render and submit threads whenever a pipeline
+/// was made in play, and pushed the PC toward its pagefile. The workers
+/// past the default leave when the hold ends ([`leaves`]), as the hold's
+/// own extra workers do.
+fn asked_workers_for(n: usize, default: usize) -> (usize, usize) {
+    (n.min(default).max(1), n)
 }
 
 /// Installed physical RAM in GiB (rounded down), or `None` if unavailable.
@@ -2831,6 +2844,15 @@ mod tests {
         assert!(!parse_raise_in_hold(Some("")));
         assert!(!parse_raise_in_hold(Some("other")));
         assert!(!raised_now(true, parse_raise_in_hold(None)));
+    }
+
+    #[test]
+    fn asked_workers_fall_back_to_the_default_in_play() {
+        // `high` on 12 threads and 16 GB (reported as 15): nine at the menu, four in play.
+        assert_eq!(asked_workers_for(9, default_workers_for(12, Some(15))), (4, 9));
+        // An ask under the default is kept whole.
+        assert_eq!(asked_workers_for(2, default_workers_for(12, Some(31))), (2, 2));
+        assert_eq!(asked_workers_for(1, 4), (1, 1));
     }
 
     #[test]
