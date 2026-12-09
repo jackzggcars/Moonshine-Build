@@ -19,6 +19,7 @@ Copy the `.bat` files from this folder into the root of your `Larp\` folder, the
 | `3-Play-SeriesS-KBM.bat` / `3-Play-SeriesX-KBM.bat` | Series S / X | `LARP_CONTROLS=mnk` | PC key caps (`LARP_PROMPTS=keys`) | Direct 1:1 mouse (`LARP_MOUSE_CAMERA=direct`), `LARP_KEYBOARD_DRIVING=1`, `LARP_VEHICLE_AUTO_CENTER=0`, uses `controls.ini` |
 | `4-Play-SeriesS-Gamepad-Xbox.bat` / `4-Play-SeriesX-Gamepad-Xbox.bat` | Series S / X | `LARP_CONTROLS=pad` | Xbox (`A/B/X/Y`, `LARP_PROMPTS=xbox`) | Pure gamepad mode, mouse cursor stays free |
 | `5-Play-SeriesS-Gamepad-PS.bat` / `5-Play-SeriesX-Gamepad-PS.bat` | Series S / X | `LARP_CONTROLS=pad` | PlayStation (`LARP_PROMPTS=playstation`) | Native DualSense / DualShock 4 over USB & Bluetooth (no DS4Windows needed) + `LARP_DS_TRIGGERS=1` adaptive triggers |
+| `6-Play-SeriesS-30fps.bat` | Series S | `auto` (KB+M until a pad is used) | follow the last device | Locked 30 fps for 8 GB GPUs and 16 GB PCs: `LARP_FRAME_RATE=30`, DLSS performance, Reflex on, frame generation off, small perf panel. Commented fallbacks inside (1080p output, ultra performance, `--card-budget`) to try one at a time if it still dips. |
 
 ## Optional: External MFG Unlocker (RTX 20/30)
 
