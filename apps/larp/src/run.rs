@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -934,12 +934,68 @@ mod prompt_style_tests {
     }
 }
 
+/// The upscalers' DLL folders larp looks for in its own folder (the data
+/// folder's parent, `%LOCALAPPDATA%\larp` unless `LARP_DATA_DIR` moves it),
+/// each with the variable that names it otherwise.
+const KEPT_LIBRARIES: [(&str, &str); 3] =
+    [("LARP_DLSS_PATH", "dlss"), ("LARP_FSR_PATH", "fsr"), ("LARP_DITTOSR_PATH", "dittosr")];
+
+/// Which of [`KEPT_LIBRARIES`] to take from `home`: those the environment
+/// does not name, with no folder of that name beside the executable
+/// (`beside`) and one in `home`. A launcher that builds larp from source
+/// runs it from the build's own folder, which a fresh download of the
+/// source replaces, and sets no variables: the DLLs kept in larp's own
+/// folder then still reach it.
+fn kept_library_picks(
+    home: &Path,
+    beside: Option<&Path>,
+    named: impl Fn(&str) -> bool,
+    is_dir: impl Fn(&Path) -> bool,
+) -> Vec<(&'static str, PathBuf)> {
+    KEPT_LIBRARIES
+        .iter()
+        .filter(|(var, _)| !named(var))
+        .filter(|(_, dir)| !beside.is_some_and(|b| is_dir(&b.join(dir))))
+        .map(|&(var, dir)| (var, home.join(dir)))
+        .filter(|(_, folder)| is_dir(folder))
+        .collect()
+}
+
+/// Sets the variables [`kept_library_picks`] chooses. At the start, before
+/// any thread of ours reads the environment.
+fn kept_library_folders(data_dir: &Path) {
+    let Some(home) = data_dir.parent() else { return };
+    let exe = std::env::current_exe().ok();
+    let beside = exe.as_deref().and_then(Path::parent);
+    let named = |var: &str| std::env::var_os(var).is_some_and(|v| !v.is_empty());
+    for (var, folder) in kept_library_picks(home, beside, named, Path::is_dir) {
+        // SAFETY: at the start, before any thread of ours reads the environment.
+        unsafe { std::env::set_var(var, &folder) };
+        println!("settings       {var}={} (larp's own folder)", folder.display());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn library_folders_come_from_larps_own_folder_only_when_nothing_else_names_them() {
+    let home = Path::new(r"C:\Users\u\AppData\Local\larp");
+    let exe_dir = Path::new(r"C:\src\target\release");
+    let dirs = [home.join("dlss"), home.join("fsr"), exe_dir.join("fsr")];
+    let is_dir = |p: &Path| dirs.iter().any(|d| d == p);
+    // DLSS from larp's folder; FSR stays beside the exe; DittoSR is nowhere.
+    let picks = kept_library_picks(home, Some(exe_dir), |_| false, is_dir);
+    assert_eq!(picks, vec![("LARP_DLSS_PATH", home.join("dlss"))]);
+    // A variable the user set wins.
+    assert!(kept_library_picks(home, Some(exe_dir), |v| v == "LARP_DLSS_PATH", is_dir).is_empty());
+}
+
 /// The start options chosen in the settings menu (its own file beside the
 /// title's settings file, `larp_hle::settings`): each variable the
 /// environment does not set is set from it, each budget the command line
 /// does not give is taken from it. Run before the advisor, mods and title.
 pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
     let Ok(cfg) = larp_core::Config::load() else { return (stream, card) };
+    kept_library_folders(&cfg.data_dir);
     let title_dir = exe.parent().unwrap_or(Path::new("."));
     let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     let title = larp_hle::runtime::Title::from_manifest(&manifest);
