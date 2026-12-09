@@ -151,7 +151,8 @@ pub(crate) extern "system" fn wait(
         std::thread::sleep(limit);
         TIMEOUT
     } else {
-        std::thread::sleep(wait);
+        // The tick paces every frame: it is slept to closely ([`sleep_until`]).
+        sleep_until(Instant::now() + wait);
         last(kind).fetch_max(tick, Ordering::Relaxed);
         S_OK
     };
@@ -189,6 +190,96 @@ pub(crate) extern "system" fn wait(
     hr
 }
 
+/// What of a wait for a tick is not left to the system's timer: the last
+/// part is waited by yielding the processor, then by spinning.
+const TAIL: Duration = Duration::from_micros(750);
+/// Within this of the deadline the wait spins instead of yielding.
+const SPIN: Duration = Duration::from_micros(150);
+
+/// Sleeps until `deadline`, to within tens of microseconds.
+///
+/// `std::thread::sleep` is a `Sleep` of whole milliseconds rounded up, and
+/// even at the 1 ms timer resolution the runtime asks for
+/// (`larp_hle` `runtime::use_console_timers`) it wakes 0.5 to 2 ms late at
+/// random: every frame the flip clock paces lands that much off its tick,
+/// so a 33.3 ms cap showed as frames of 32 to 36 ms. Here a
+/// high-resolution waitable timer (one per thread, Windows 10 1803 and
+/// later) sleeps to [`TAIL`] before the deadline, and the rest is waited
+/// by yielding and, for the last [`SPIN`], by spinning: under a
+/// millisecond of one thread's time per tick. Where no such timer can be
+/// made (older systems, some Wine builds), `Sleep` does it as before.
+fn sleep_until(deadline: Instant) {
+    let now = Instant::now();
+    if deadline <= now {
+        return;
+    }
+    let coarse = (deadline - now).saturating_sub(TAIL);
+    if !coarse.is_zero() && !timer_sleep(coarse) {
+        // No high-resolution timer: as before this module waited.
+        std::thread::sleep(deadline - now);
+        return;
+    }
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        if deadline - now > SPIN {
+            std::thread::yield_now();
+        } else {
+            std::hint::spin_loop();
+        }
+    }
+}
+
+/// Sleeps `d` on this thread's high-resolution waitable timer; `false`:
+/// there is none, nothing was slept.
+fn timer_sleep(d: Duration) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE, SetWaitableTimer,
+        TIMER_ALL_ACCESS, WaitForSingleObject,
+    };
+
+    /// The thread's timer, closed when the thread ends; null: none could be made.
+    struct Timer(HANDLE);
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: a handle this thread made and owns.
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+    thread_local! {
+        static TIMER: Timer = Timer(
+            // SAFETY: no name or security attributes; the flags and access are the documented ones.
+            unsafe {
+                CreateWaitableTimerExW(
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS,
+                )
+            },
+        );
+    }
+    TIMER
+        .try_with(|t| {
+            if t.0.is_null() {
+                return false;
+            }
+            // Relative due times are negative, in 100 ns units.
+            let due = -i64::try_from(d.as_nanos() / 100).unwrap_or(i64::MAX).max(1);
+            // SAFETY: the thread's own live timer; `due` outlives the call.
+            unsafe {
+                SetWaitableTimer(t.0, &due, 0, None, std::ptr::null(), 0) != 0
+                    && WaitForSingleObject(t.0, INFINITE) == WAIT_OBJECT_0
+            }
+        })
+        .unwrap_or(false)
+}
+
 /// Device method: no statistics are kept, so none are returned.
 pub(crate) extern "system" fn statistics(
     _: This,
@@ -202,4 +293,29 @@ pub(crate) extern "system" fn statistics(
         unsafe { count.write(0) };
     }
     S_OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tick_is_slept_to_and_not_far_past() {
+        for ms in [1u64, 5, 17, 33] {
+            let deadline = Instant::now() + Duration::from_millis(ms);
+            sleep_until(deadline);
+            let late = Instant::now().saturating_duration_since(deadline);
+            assert!(Instant::now() >= deadline, "{ms} ms: woke early");
+            // `Sleep` was up to 2 ms late; a loaded test machine may still be
+            // a little late, but not by a timer tick.
+            assert!(late < Duration::from_millis(1), "{ms} ms: {late:?} late");
+        }
+    }
+
+    #[test]
+    fn a_passed_deadline_returns_at_once() {
+        let started = Instant::now();
+        sleep_until(started - Duration::from_millis(5));
+        assert!(started.elapsed() < Duration::from_millis(1));
+    }
 }
