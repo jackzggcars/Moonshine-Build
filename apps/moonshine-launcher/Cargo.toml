@@ -1,0 +1,37 @@
+[package]
+name = "moonshine-launcher"
+description = "Moonshine Launcher: a desktop window that starts the game through moonshine.exe, with its folders, performance settings and auto settings for the PC it runs on."
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "MoonshineLauncher"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+
+# The window (tao) and the page in it (wry, on WebView2) exist on Windows
+# only; elsewhere the binary says so and stops, and the settings, launch
+# and auto-settings logic still build and test.
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
+tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints]
+workspace = true

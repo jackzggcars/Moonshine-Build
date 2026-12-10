@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Moonshine Launcher</title>
+<!--
+  The launcher's page, in the F10 menu's look (moonshine-hle settings/look.rs):
+  the logo's gradient from night blue at the top left through violet to pink
+  at the bottom right, palm fronds in two corners, the tabs along the top,
+  the rows on the left and what the picked row does on the right.
+  Talks to the window (app.rs) with window.ipc.postMessage and window.host.
+-->
+<style>
+:root {
+  --ink: #2A0A5E;
+  --pink: #FF8AD4;
+  --lilac: #F4A6DC;
+  --ivory: #FFF6FC;
+  --dim: #D0BEF0;
+  --frond: #2C1274;
+  --head: "Bahnschrift SemiBold Condensed", "Bahnschrift Condensed", "Bahnschrift", "Segoe UI", sans-serif;
+  --body: Verdana, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #2A2A9E; color: #fff; font-family: var(--body); user-select: none; cursor: default; }
+.head { font-family: var(--head); font-weight: 600; font-stretch: 75%; letter-spacing: 0.01em; text-transform: uppercase; }
+
+/* Background: the bilinear gradient (canvas), the checker, the fronds. */
+#grad { position: fixed; inset: 0; width: 100%; height: 100%; }
+#checker { position: fixed; inset: 0; background: repeating-conic-gradient(rgba(255,255,255,0.035) 0% 25%, transparent 0% 50%) 0 0 / 80px 80px; }
+#fronds { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0.5; }
+
+#app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+
+/* Title bar */
+#bar { height: 62px; display: flex; align-items: center; padding: 0 0 0 20px; flex: none; }
+#bar img { height: 46px; margin-right: 10px; pointer-events: none; filter: drop-shadow(0 0 10px rgba(255,255,255,0.35)); }
+#bar .title { font-size: 31px; line-height: 1; padding-top: 4px; }
+#bar .ver { font-family: var(--body); font-size: 12px; color: var(--dim); margin-left: 12px; padding-top: 8px; }
+#bar .grow { flex: 1; align-self: stretch; }
+.wbtn { width: 50px; height: 40px; align-self: flex-start; display: flex; align-items: center; justify-content: center; color: #fff; opacity: 0.85; }
+.wbtn:hover { background: rgba(255,255,255,0.15); opacity: 1; }
+.wbtn.close:hover { background: #D23A90; }
+.wbtn svg { width: 14px; height: 14px; }
+
+/* Tabs */
+#tabs { display: flex; align-items: center; height: 36px; padding-left: 22px; gap: 5px; flex: none; }
+.key { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 22px; padding: 0 5px; border: 1.5px solid #fff; font-family: var(--head); font-weight: 600; font-stretch: 75%; font-size: 13px; line-height: 1; color: #fff; text-transform: uppercase; }
+.key.solid { background: #fff; color: var(--ink); }
+.tab { isolation: isolate; position: relative; padding: 0 16px; height: 34px; display: flex; align-items: center; font-size: 19px; color: #fff; cursor: pointer; }
+.tab::before { content: ""; position: absolute; inset: 0; transform: skewX(-12deg); background: rgba(255,255,255,0.13); z-index: -1; }
+.tab:hover::before { background: rgba(255,255,255,0.24); }
+.tab.on { color: var(--ink); }
+.tab.on::before { background: #fff; }
+#tabs .key:first-child { margin-right: 8px; }
+#tabs .tab + .key { margin-left: 8px; }
+
+/* Main */
+#main { flex: 1; display: flex; padding: 26px 22px 0 22px; min-height: 0; gap: 4%; }
+#left { width: 58%; display: flex; flex-direction: column; min-height: 0; }
+#right { width: 38%; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+h2 { margin: 0 0 10px 0; font-size: 25px; font-weight: 600; line-height: 1.1; }
+#list { overflow-y: auto; overflow-x: hidden; flex: 1; padding-right: 6px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.35) transparent; }
+.sec { font-size: 21px; margin: 16px 0 6px 2px; color: #fff; }
+.sec:first-child { margin-top: 0; }
+.row { display: flex; align-items: center; height: 40px; padding: 0 10px 0 8px; font-size: 15.5px; cursor: pointer; position: relative; }
+.row .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--pink); margin-right: 9px; flex: none; }
+.row .label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .val { display: flex; align-items: center; gap: 8px; white-space: nowrap; max-width: 62%; }
+.row .val .txt { overflow: hidden; text-overflow: ellipsis; }
+.row .val .txt.unset { color: var(--dim); }
+.row:hover { background: rgba(255,255,255,0.08); }
+.row.sel { background: linear-gradient(90deg, var(--ivory) 0%, #F8C8EA 55%, var(--lilac) 100%); color: var(--ink); }
+.row.sel .txt.unset { color: #7A5A9E; }
+.row.sel .val .txt.warn { color: #B0186E; }
+.txt.warn { color: var(--pink); }
+.chev { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border-radius: 3px; }
+.chev:hover { background: rgba(255,255,255,0.25); }
+.row.sel .chev:hover { background: rgba(42,10,94,0.12); }
+.chev svg { width: 9px; height: 15px; }
+.sep { height: 1px; background: rgba(255,255,255,0.22); margin: 6px 0 0 0; }
+.mini { font-family: var(--head); font-weight: 600; font-stretch: 75%; font-size: 14px; text-transform: uppercase; padding: 3px 10px; border: 1.5px solid currentColor; }
+.mini:hover { background: rgba(255,255,255,0.2); }
+.row.sel .mini:hover { background: rgba(42,10,94,0.1); }
+
+/* Toggle (on / off rows) */
+.tog { width: 52px; height: 24px; border-radius: 12px; background: rgba(255,255,255,0.28); position: relative; flex: none; }
+.tog::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left 0.12s; }
+.tog.on { background: var(--pink); }
+.tog.on::after { left: 31px; }
+.row.sel .tog:not(.on) { background: rgba(42,10,94,0.25); }
+
+/* Right panel */
+#right h2 { padding-bottom: 10px; border-bottom: 2px solid; border-image: linear-gradient(90deg, var(--pink), rgba(114,58,96,0.6)) 1; margin-bottom: 14px; }
+.help { font-size: 15px; line-height: 1.55; color: #fff; }
+.help p { margin: 0 0 12px 0; }
+.help .opts-h { font-size: 15.5px; margin: 14px 0 6px 0; }
+.help ul { list-style: none; padding: 0 0 0 16px; margin: 0; }
+.help li { margin: 2px 0; color: var(--dim); }
+.help li.cur { color: #fff; }
+.help li.cur::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--pink); margin: 0 8px 2px -13px; }
+.note { color: var(--pink); }
+.path { font-size: 13.5px; word-break: break-all; color: var(--ivory); background: rgba(20,10,60,0.25); padding: 8px 10px; margin: 4px 0 12px 0; }
+textarea { width: 100%; height: 210px; resize: none; background: rgba(20,10,60,0.35); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); font: 13.5px/1.5 Consolas, "Cascadia Mono", monospace; padding: 8px 10px; outline: none; }
+textarea:focus { border-color: var(--pink); }
+
+/* Play tab */
+#play { display: flex; flex-direction: column; gap: 14px; }
+.bigplay { isolation: isolate; position: relative; height: 96px; width: 100%; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--ink); font-size: 66px; line-height: 1; margin: 2px 0 2px 0; }
+.bigplay::before { content: ""; position: absolute; inset: 0 8px; transform: skewX(-12deg); background: linear-gradient(90deg, var(--ivory) 0%, #F8C8EA 55%, var(--lilac) 100%); z-index: -1; box-shadow: 0 0 0 rgba(255,138,212,0); transition: box-shadow 0.15s; }
+.bigplay:hover::before { box-shadow: 0 0 34px rgba(255,138,212,0.75); }
+.bigplay span { padding-top: 6px; }
+.bigplay svg { width: 40px; height: 44px; margin-right: 18px; }
+.bigplay.busy { cursor: default; }
+.bigplay.busy::before { background: rgba(255,255,255,0.16); box-shadow: none; }
+.bigplay.busy { color: #fff; font-size: 44px; }
+.bigplay.blocked::before { background: rgba(255,255,255,0.22); }
+.bigplay.blocked { color: rgba(255,255,255,0.9); }
+.problem { color: var(--pink); font-size: 14.5px; line-height: 1.45; min-height: 21px; }
+.sum { display: grid; grid-template-columns: 130px 1fr; row-gap: 7px; font-size: 14.5px; }
+.sum .k { color: var(--dim); }
+.tail { font: 12.5px/1.4 Consolas, "Cascadia Mono", monospace; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 18px; }
+.btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.btn { isolation: isolate; position: relative; padding: 0 16px; height: 34px; display: inline-flex; align-items: center; font-size: 17px; cursor: pointer; color: #fff; }
+.btn::before { content: ""; position: absolute; inset: 0; transform: skewX(-12deg); border: 1.5px solid rgba(255,255,255,0.85); background: rgba(255,255,255,0.06); z-index: -1; }
+.btn:hover::before { background: rgba(255,255,255,0.2); }
+.btn.pink { color: var(--ink); }
+.btn.pink::before { background: var(--pink); border-color: var(--pink); }
+.btn.pink:hover::before { background: #FFA6E0; box-shadow: 0 0 22px rgba(255,138,212,0.6); }
+.btn.white { color: var(--ink); }
+.btn.white::before { background: #fff; border-color: #fff; }
+.spec { display: grid; grid-template-columns: 88px 1fr; row-gap: 9px; font-size: 14.5px; margin-bottom: 18px; }
+.spec .k { color: var(--dim); }
+.banner { border-left: 3px solid var(--pink); padding: 8px 12px; background: rgba(20,10,60,0.22); font-size: 14px; line-height: 1.5; }
+
+/* Auto settings panel */
+.changes { display: grid; grid-template-columns: 1fr auto; row-gap: 5px; column-gap: 14px; font-size: 14px; margin: 6px 0 14px 0; }
+.changes .to { color: var(--pink); text-align: right; }
+.changes .from { color: var(--dim); text-decoration: line-through; margin-right: 6px; }
+.reasons { margin: 0; padding-left: 16px; font-size: 13.5px; line-height: 1.5; color: var(--ivory); }
+.reasons li { margin-bottom: 5px; }
+.scroll { overflow-y: auto; min-height: 0; flex: 1; padding-right: 6px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.35) transparent; }
+
+/* Footer */
+#foot { height: 64px; display: flex; align-items: center; padding: 0 22px; flex: none; gap: 26px; }
+#notice { flex: 1; font-size: 14.5px; color: var(--pink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#notice.ok { color: #fff; }
+.hint { display: flex; align-items: center; gap: 8px; font-size: 21px; cursor: pointer; white-space: nowrap; }
+.hint:hover { color: var(--lilac); }
+</style>
+</head>
+<body>
+<canvas id="grad" width="96" height="54"></canvas>
+<div id="checker"></div>
+<svg id="fronds" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice"><path id="frondpath" fill="#2C1274"></path></svg>
+
+<div id="app">
+  <div id="bar">
+    <img src="{{LOGO}}" alt="">
+    <div class="title head">Moonshine Launcher</div>
+    <div class="ver" id="ver"></div>
+    <div class="grow" id="dragzone"></div>
+    <div class="wbtn" id="minbtn" title="Minimize"><svg viewBox="0 0 14 14"><path d="M1 7.5h12" stroke="#fff" stroke-width="1.4"/></svg></div>
+    <div class="wbtn close" id="closebtn" title="Close"><svg viewBox="0 0 14 14"><path d="M1.5 1.5l11 11M12.5 1.5l-11 11" stroke="#fff" stroke-width="1.4"/></svg></div>
+  </div>
+  <div id="tabs"></div>
+  <div id="main">
+    <div id="left"></div>
+    <div id="right"></div>
+  </div>
+  <div id="foot">
+    <div id="notice"></div>
+    <div id="hints" style="display:flex;gap:26px"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ------------------------------------------------------------ background
+(function paintBackground() {
+  // The F10 menu's corners: top left, top right, bottom left, bottom right.
+  const TL = [0x1E, 0x34, 0xB8], TR = [0x5A, 0x3A, 0xC4], BL = [0x7A, 0x30, 0xB0], BR = [0xD2, 0x3A, 0x90];
+  const cv = document.getElementById("grad"), cx = cv.getContext("2d");
+  const W = cv.width, H = cv.height, img = cx.createImageData(W, H);
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  for (let y = 0; y < H; y++) {
+    const t = y / (H - 1), l = mix(TL, BL, t), r = mix(TR, BR, t);
+    for (let x = 0; x < W; x++) {
+      const c = mix(l, r, x / (W - 1)), i = (y * W + x) * 4;
+      img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  // Palm fronds out of the top right and bottom left corners, as on the logo:
+  // (base, bend, tip, leaflet length) in the menu's 1920 x 1080 units.
+  const fronds = [
+    [[2010, -60], [1720, -10], [1400, 150], 95],
+    [[2010, 40], [1830, 160], [1700, 470], 95],
+    [[2000, 260], [1890, 380], [1840, 640], 70],
+    [[-90, 1130], [150, 870], [470, 760], 95],
+    [[-80, 900], [90, 760], [300, 600], 80],
+    [[-60, 1160], [300, 1080], [640, 1060], 80],
+  ];
+  let d = "";
+  const f = (n) => n.toFixed(1);
+  for (const [a, b, c, leaf] of fronds) {
+    const at = (t) => [(1 - t) * (1 - t) * a[0] + 2 * (1 - t) * t * b[0] + t * t * c[0], (1 - t) * (1 - t) * a[1] + 2 * (1 - t) * t * b[1] + t * t * c[1]];
+    const N = 54;
+    for (let i = 0; i < N; i++) {
+      const t0 = i / N, t1 = (i + 1) / N, p = at(t0), q = at(t1);
+      let tx = q[0] - p[0], ty = q[1] - p[1];
+      const len = Math.hypot(tx, ty) || 1; tx /= len; ty /= len;
+      // Longest in the middle, short at the base and the tip.
+      const L = leaf * (0.25 + 0.75 * Math.sin(Math.PI * Math.min(1, 0.12 + t0 * 0.95)));
+      for (const side of [-1, 1]) {
+        const nx = -ty * side, ny = tx * side;
+        const tip = [p[0] + nx * L + tx * L * 0.62, p[1] + ny * L + ty * L * 0.62];
+        d += `M${f(p[0])} ${f(p[1])}L${f(tip[0])} ${f(tip[1])}L${f(q[0] + tx * 4)} ${f(q[1] + ty * 4)}Z`;
+      }
+    }
+    // The stem.
+    const w = leaf * 0.05, s0 = at(0), s1 = at(1);
+    d += `M${f(s0[0])} ${f(s0[1] - w)}Q${f(b[0])} ${f(b[1] - w)} ${f(s1[0])} ${f(s1[1])}Q${f(b[0])} ${f(b[1] + w)} ${f(s0[0])} ${f(s0[1] + w)}Z`;
+  }
+  document.getElementById("frondpath").setAttribute("d", d);
+})();
+
+// ------------------------------------------------------------ model
+const D = "default";
+const post = (o) => window.ipc && window.ipc.postMessage(JSON.stringify(o));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const NOT_HERE = "Not set here: the game's F10 menu (or its default) decides.";
+
+// A choice row: key, label, help, and its options [value, label, what it does].
+const PERF = [
+  { sec: "Profile" },
+  { key: "console", label: "Console profile", help: "The console the game believes it runs on. Series S asks for less video memory and less processor and graphics time; Series X has larger textures and draws more.", opts: [
+    [D, "F10 menu", "The one chosen in the F10 menu, else Series X."],
+    ["series-s", "Series S", "Lighter: the setup that holds 30 fps on 8 GB cards."],
+    ["series-x", "Series X", "Heavier: for 12 GB+ cards and fast processors."]] },
+  { key: "frame_rate", label: "Frame-rate cap", help: "The frame rate the game aims for. It asks for this frame time and steps its game clock by it, so a cap the PC can hold all the time gives the steadiest motion.", opts: [
+    [D, "Game's own", ""], ["30", "30 fps", "The steadiest: the Moonshine target for 6-core, 8 GB card PCs."], ["40", "40 fps", "Best on a 120 Hz screen."], ["60", "60 fps", "Needs a fast processor; dips are easy to see."]] },
+  { sec: "Picture" },
+  { key: "upscaler", label: "Upscaler", help: "Renders the game smaller and scales it up to the output size: the largest single cut in graphics time.", opts: [
+    [D, "Auto", "DLSS where it is ready, else FSR, else the game's own."], ["dlss", "DLSS", "NVIDIA RTX cards."], ["fsr", "FSR", "Any card; AMD and Intel."], ["dittosr", "DittoSR", ""], ["off", "Off", "The game's own upscaler, unhooked."]] },
+  { key: "upscaler_scale", label: "Render size", help: "How big the frame is drawn before upscaling, each side as a part of the output's. Smaller is faster; larger is sharper.", opts: [
+    [D, "F10 menu", "Performance (0.5) unless the F10 menu says otherwise."], ["native", "Native (1.0)", ""], ["ultra quality", "Ultra quality (0.77)", ""], ["quality", "Quality (0.67)", ""], ["balanced", "Balanced (0.58)", ""], ["performance", "Performance (0.5)", "The 30 fps setup's choice."], ["ultra performance", "Ultra perf. (0.33)", "For 6 GB cards or a 4K output."]] },
+  { key: "resolution", label: "Output resolution", help: "The size of the picture the game outputs. Lower sizes save video memory; the upscaler renders a part of it.", opts: [
+    [D, "Game's default", ""], ["720p", "1280 x 720", ""], ["936p", "1664 x 936", ""], ["1080p", "1920 x 1080", ""], ["1440p", "2560 x 1440", ""], ["4k", "3840 x 2160", "Needs a 12 GB+ card."]] },
+  { key: "frame_generation", label: "Frame generation", help: "Pictures generated between the game's frames. Needs an upscaler on. On a 30-series card they take graphics time the real frames need.", opts: [
+    [D, "F10 menu", ""], ["off", "Off", "The 30 fps setup's choice."], ["2x", "2x", ""], ["3x", "3x", "RTX 40/50 (MFG)."], ["4x", "4x", "RTX 40/50 (MFG)."]] },
+  { key: "display_mode", label: "Window", help: "How the game's window opens. Alt+Enter switches in game.", opts: [
+    [D, "F10 menu", "A window, unless the F10 menu says otherwise."], ["borderless", "Borderless full screen", "A frameless window covering the screen."], ["windowed", "Window", ""]] },
+  { key: "hdr", label: "HDR", type: "toggle", help: "Native HDR10 output when Windows HDR is on.", opts: [[D, "F10 menu", ""], ["on", "On", ""], ["off", "Off", ""]] },
+  { sec: "Smoothness" },
+  { key: "reflex", label: "NVIDIA Reflex", help: "Starts each game tick as late as the card can take the frame: fewer queued frames, steadier pacing, less input lag. NVIDIA cards only.", opts: [
+    [D, "F10 menu", "On unless the F10 menu says otherwise."], ["on", "On", ""], ["boost", "Boost", "Also holds the card at its highest clock."], ["off", "Off", ""]] },
+  { key: "async_submit", label: "Submission thread", help: "Hands the game's draw submissions to a Moonshine thread so the game's own thread gets on with the next frame. By default it switches on in play, after 10 s of busy scenes.", opts: [
+    [D, "In play", "The default: on once you are in the world."], ["on", "Always", "From the start; two runs lost the device while loading."], ["off", "Never", "The fallback if it gives trouble."]] },
+  { key: "preload_threads", label: "Shader compile threads", help: "Background workers compiling shaders and pipelines. More finish the first compile sooner; Moonshine drops back in play so the game keeps the processor.", opts: [
+    [D, "By PC", "75% of the threads, capped by memory."], ["low", "Low", "For PCs under 12 GB of memory."], ["medium", "Medium", ""], ["high", "High", "The 30 fps setup's choice."], ["max", "Max", ""]] },
+  { key: "card_budget_mb", label: "Video memory budget", help: "The part of the card's memory Moonshine plans for. Lower it if the F9 panel shows the card's memory near its budget, or other programs share the card.", opts: [
+    [0, "Card's own", ""], [4000, "4,000 MB", ""], [5000, "5,000 MB", ""], [6000, "6,000 MB", ""], [7000, "7,000 MB", "The 30 fps setup's fallback on 8 GB cards."], [8000, "8,000 MB", ""], [10000, "10,000 MB", ""], [12000, "12,000 MB", ""]] },
+  { key: "perf_overlay", label: "Performance panel", help: "The frame rate and frame-time panel from the start; F9 toggles it in game.", opts: [
+    [D, "F10 menu", ""], ["off", "Off", ""], ["mini", "Small", "Shows a dip below 30 at once."], ["medium", "Medium", "With Moonshine's counters."]] },
+];
+
+const PRESETS = [
+  ["Keyboard + mouse", { controls: "mnk", prompts: "keys", mouse_camera: "direct", keyboard_driving: "on", vehicle_auto_center: "off" }],
+  ["Xbox controller", { controls: "pad", prompts: "xbox", mouse_camera: D, keyboard_driving: D, vehicle_auto_center: D }],
+  ["PlayStation controller", { controls: "pad", prompts: "playstation", mouse_camera: D, keyboard_driving: D, vehicle_auto_center: D }],
+  ["Auto (follow the last device)", { controls: "auto", prompts: "auto", mouse_camera: D, keyboard_driving: D, vehicle_auto_center: D }],
+];
+
+const CONTROLS = [
+  { sec: "Quick setup" },
+  { key: "*preset", label: "Controller setup", type: "preset", help: "Sets the rows below the way the .bat launchers do for each device. Change any row after; the setup then shows as Custom." },
+  { sec: "Input" },
+  { key: "controls", label: "Input", help: "Which device drives the game.", opts: [
+    [D, "F10 menu", ""], ["auto", "Auto", "Keyboard and mouse until a controller is used."], ["mnk", "Keyboard + mouse", ""], ["pad", "Controller", "Leaves the mouse cursor free."]] },
+  { key: "prompts", label: "Button prompts", help: "The button icons shown in game.", opts: [
+    [D, "F10 menu", ""], ["auto", "Auto", "Follow the last device used."], ["keys", "Keyboard keys", ""], ["xbox", "Xbox", ""], ["playstation", "PlayStation", ""]] },
+  { key: "mouse_camera", label: "Mouse camera", help: "How the mouse turns the camera.", opts: [
+    [D, "F10 menu", "Direct when keyboard and mouse are on."], ["direct", "Direct 1:1", "No stick deadzone or smoothing."], ["stick", "Stick emulation", ""]] },
+  { key: "keyboard_driving", label: "Keyboard driving", type: "toggle", help: "At the wheel: W / S gas and brake, A / D steer, Space handbrake, Shift / Ctrl lean.", opts: [[D, "F10 menu", ""], ["on", "On", ""], ["off", "Off", ""]] },
+  { key: "vehicle_auto_center", label: "Vehicle camera auto-center", help: "Whether the vehicle camera swings back behind you.", opts: [
+    [D, "F10 menu", ""], ["on", "On", ""], ["auto", "After 1.5 s", "Held free for 1.5 s after mouse motion, then centres smoothly."], ["off", "Off", "Stays where you left it."]] },
+  { sec: "Language" },
+  { key: "language", label: "Menu language", help: "The language of Moonshine's menus and overlay (also switchable in the F10 menu).", opts: [
+    [D, "Windows language", ""], ["en", "English", ""], ["de", "Deutsch", ""], ["fr", "Français", ""], ["es", "Español", ""], ["it", "Italiano", ""], ["pl", "Polski", ""], ["pt-BR", "Português (Brasil)", ""], ["ru", "Русский", ""], ["tr", "Türkçe", ""], ["zh-CN", "简体中文", ""], ["zh-TW", "繁體中文", ""]] },
+];
+
+const SETTINGS = [
+  { sec: "Game" },
+  { key: "game_dir", label: "Game folder", type: "path", help: "The folder holding the game's files (your own copy). Moonshine reads it; the launcher also writes it to game-dir.txt so the .bat launchers use the same one." },
+  { key: "game_exe", label: "Game executable", type: "path", help: "The game's program in that folder. Picking the folder fills this in when it finds the program." },
+  { sec: "Moonshine" },
+  { key: "moonshine_exe", label: "moonshine.exe", type: "path", auto: true, help: "The Moonshine runtime. Left on Auto, the launcher uses bin\\moonshine.exe beside it. Pick another (a build of your own, say) here; Space goes back to Auto. Cache, data and logs go in the folder above its bin\\." },
+  { sec: "Launcher" },
+  { key: "after_launch", label: "When the game starts", help: "What the launcher does once the game is started. Minimized, it comes back when the game ends.", opts: [
+    ["keep", "Stay open", ""], ["minimize", "Minimize", ""], ["close", "Close", "The game keeps running; its log is still written."]] },
+  { key: "extra_env", label: "Extra variables", type: "text", help: "More MOONSHINE_* variables for testing switches, one NAME=value a line (# starts a comment; .bat style set \"NAME=value\" works too). They win over every row." },
+  { key: "*open_root", label: "Open the Moonshine folder", type: "action", act: () => post({ cmd: "open", what: "root" }), help: "Opens the folder with bin\\, cache\\, data\\ and logs\\." },
+  { key: "*repo", label: "Moonshine Build on GitHub", type: "action", act: () => post({ cmd: "open", what: "repo" }), help: "Releases, source and the issue tracker." },
+];
+
+const TABS = [
+  { name: "Play", rows: null },
+  { name: "Performance", rows: PERF },
+  { name: "Controls", rows: CONTROLS },
+  { name: "Settings", rows: SETTINGS },
+];
+
+let S = null;          // the last state from the window
+let cfg = null;        // its settings, as edited
+let tab = 0;
+const sel = [0, 0, 0, 0];
+let auto = null;       // auto settings being offered
+let tail = "";
+let notice = { text: "", error: false };
+let askReset = false;
+
+const selectable = (rows) => rows.filter((r) => !r.sec);
+const optOf = (r, v) => r.opts.find((o) => String(o[0]) === String(v));
+const valueLabel = (r, v) => { const o = optOf(r, v); return o ? o[1] : String(v); };
+
+function presetIndex() {
+  return PRESETS.findIndex(([, p]) => Object.entries(p).every(([k, v]) => cfg[k] === v));
+}
+
+function shortPath(p) {
+  if (!p) return "";
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  return parts.length <= 3 ? p : "…\\" + parts.slice(-2).join("\\");
+}
+
+function save() { post({ cmd: "save", config: cfg }); }
+
+function setNotice(text, error) {
+  notice = { text, error };
+  const n = document.getElementById("notice");
+  n.textContent = text;
+  n.className = error ? "" : "ok";
+}
+
+// ------------------------------------------------------------ rendering
+const CHEV_L = '<svg viewBox="0 0 9 15"><path d="M7.5 1.5L1.8 7.5l5.7 6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+const CHEV_R = '<svg viewBox="0 0 9 15"><path d="M1.5 1.5l5.7 6-5.7 6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+
+function render() {
+  if (!cfg) return;
+  document.getElementById("ver").textContent = "v" + S.version;
+  document.getElementById("tabs").innerHTML =
+    '<span class="key">Q</span>' + TABS.map((t, i) => `<div class="tab head${i === tab ? " on" : ""}" data-tab="${i}">${esc(t.name)}</div>`).join("") + '<span class="key">E</span>';
+  if (tab === 0) renderPlay(); else renderRows();
+  renderHints();
+}
+
+function renderPlay() {
+  const ready = !S.problem;
+  const running = S.running;
+  const g = S.specs.gpu;
+  const line = (k, v) => `<div class="k">${esc(k)}</div><div>${v}</div>`;
+  const label = (rows, key) => { const r = rows.find((x) => x.key === key); return esc(valueLabel(r, cfg[key])); };
+  const prof = [label(PERF, "console"), cfg.frame_rate === D ? "Game's own fps" : label(PERF, "frame_rate"), cfg.upscaler === D ? "Upscaler auto" : label(PERF, "upscaler") + " " + label(PERF, "upscaler_scale").replace(/ \(.*\)/, "").toLowerCase()].join(" &middot; ");
+  const p = presetIndex();
+  let html = `<div id="play"><h2 class="head">${running ? "Game running" : ready ? "Ready to play" : "Set up to play"}</h2>`;
+  if (running) {
+    html += `<div class="bigplay head busy"><span>Running</span></div><div class="btns"><div class="btn head" data-do="stop">Stop the game</div><div class="btn head" data-do="openlog">Show the log</div></div>`;
+  } else {
+    html += `<div class="bigplay head${ready ? "" : " blocked"}" data-do="play"><svg viewBox="0 0 40 44"><path d="M2 2L38 22 2 42Z" fill="currentColor"/></svg><span>Play</span></div>`;
+  }
+  html += `<div class="problem">${esc(S.problem || "")}</div>`;
+  html += `<div class="sum">` +
+    line("Game", cfg.game_dir ? esc(shortPath(cfg.game_dir)) : '<span class="note">Not picked</span>') +
+    line("Profile", prof) +
+    line("Output", label(PERF, "resolution") + " &middot; " + label(PERF, "display_mode")) +
+    line("Controls", p >= 0 ? esc(PRESETS[p][0]) : label(CONTROLS, "controls")) +
+    `</div><div class="tail" id="tail">${esc(tail)}</div></div>`;
+  document.getElementById("left").innerHTML = html;
+
+  let r = '<h2 class="head">Your PC</h2><div class="scroll">';
+  if (auto) { r += autoPanel() + "</div>"; document.getElementById("right").innerHTML = r; return; }
+  r += `<div class="spec">` +
+    line("Processor", esc(S.specs.cpu) + `<br><span style="color:var(--dim)">${S.specs.cores} cores, ${S.specs.threads} threads</span>`) +
+    line("Graphics", g ? esc(g.name) + `<br><span style="color:var(--dim)">${(g.vram_mb / 1024).toFixed(0)} GB video memory</span>` : "Not read") +
+    line("Memory", (S.specs.ram_mb / 1024).toFixed(0) + " GB") +
+    line("Screen", S.specs.screen ? S.specs.screen[0] + " x " + S.specs.screen[1] : "Not read") + `</div>`;
+  if (!cfg.auto_applied) r += `<div class="banner" style="margin-bottom:14px">Auto settings have not been applied yet: they pick the performance settings for this PC.</div>`;
+  r += `<div class="btns" style="margin-bottom:16px"><div class="btn head pink" data-do="auto">Auto settings</div></div>`;
+  r += `<div class="btns"><div class="btn head" data-do="logs">Open logs</div><div class="btn head" data-do="zip">Zip logs for a report</div>` +
+    (S.nvidia ? `<div class="btn head" data-do="heap">Fix NVIDIA shader heap</div>` : "") + `</div>`;
+  if (S.nvidia) r += `<p class="help" style="margin-top:12px;color:var(--dim);font-size:13px">The shader heap fix (once, asks for Administrator) prevents 0x887A0005 crashes.</p>`;
+  r += "</div>";
+  document.getElementById("right").innerHTML = r;
+}
+
+function autoPanel() {
+  const all = [...PERF, ...CONTROLS].filter((r) => r.opts);
+  const changes = all.filter((r) => String(auto.config[r.key]) !== String(cfg[r.key]));
+  let h = `<div class="help"><p>For this PC (<span class="note">${esc(auto.tier)}</span> card tier):</p>`;
+  h += changes.length
+    ? `<div class="changes">${changes.map((r) => `<div>${esc(r.label)}</div><div class="to"><span class="from">${esc(valueLabel(r, cfg[r.key]))}</span>${esc(valueLabel(r, auto.config[r.key]))}</div>`).join("")}</div>`
+    : `<p class="note">Your settings already match.</p>`;
+  h += `<div class="btns" style="margin-bottom:14px"><div class="btn head pink" data-do="apply">Apply</div><div class="btn head" data-do="cancel">Cancel</div></div>`;
+  h += `<p class="opts-h head">Why</p><ul class="reasons">${auto.reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+  return h;
+}
+
+function rowValueHtml(r) {
+  if (r.type === "path") {
+    let v = cfg[r.key];
+    if (!v && r.auto) return `<span class="txt unset">${S.moonshine ? "Auto: " + esc(shortPath(S.moonshine)) : "Auto: not found"}</span><span class="mini" data-browse="${r.key}">Browse</span>`;
+    return `<span class="txt${v ? "" : " warn"}">${v ? esc(shortPath(v)) : "Not picked"}</span><span class="mini" data-browse="${r.key}">Browse</span>`;
+  }
+  if (r.type === "text") {
+    const n = cfg.extra_env.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith("#")).length;
+    return `<span class="txt${n ? "" : " unset"}">${n ? n + (n === 1 ? " line" : " lines") : "None"}</span>`;
+  }
+  if (r.type === "action") return `<span class="chev">${CHEV_R}</span>`;
+  if (r.type === "preset") {
+    const p = presetIndex();
+    return `<span class="chev" data-step="-1">${CHEV_L}</span><span class="txt">${p >= 0 ? esc(PRESETS[p][0]) : "Custom"}</span><span class="chev" data-step="1">${CHEV_R}</span>`;
+  }
+  const v = cfg[r.key];
+  const unset = v === D || v === 0;
+  if (r.type === "toggle" && v !== D) return `<span class="txt">${v === "on" ? "on" : "off"}</span><span class="tog${v === "on" ? " on" : ""}" data-step="1"></span>`;
+  return `<span class="chev" data-step="-1">${CHEV_L}</span><span class="txt${unset ? " unset" : ""}">${esc(valueLabel(r, v))}</span><span class="chev" data-step="1">${CHEV_R}</span>`;
+}
+
+function renderRows() {
+  const rows = TABS[tab].rows;
+  const list = selectable(rows);
+  sel[tab] = Math.min(sel[tab], list.length - 1);
+  const cur = list[sel[tab]];
+  let html = `<h2 class="head">${esc(TABS[tab].name)}</h2><div id="list">`;
+  let i = 0;
+  rows.forEach((r, n) => {
+    if (r.sec) { html += (n ? '<div class="sep"></div>' : "") + `<div class="sec head">${esc(r.sec)}</div>`; return; }
+    html += `<div class="row${r === cur ? " sel" : ""}" data-row="${i}"><span class="dot"></span><span class="label">${esc(r.label)}</span><span class="val">${rowValueHtml(r)}</span></div>`;
+    i++;
+  });
+  html += '<div class="sep"></div></div>';
+  const left = document.getElementById("left");
+  const keep = left.querySelector("#list")?.scrollTop ?? 0;
+  left.innerHTML = html;
+  const listEl = left.querySelector("#list");
+  listEl.scrollTop = keep;
+  left.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" });
+  renderHelp(cur);
+}
+
+function renderHelp(r) {
+  const right = document.getElementById("right");
+  if (auto) { right.innerHTML = `<h2 class="head">Auto settings</h2><div class="scroll">${autoPanel()}</div>`; return; }
+  let h = `<h2 class="head">${esc(r.label)}</h2><div class="scroll help"><p>${esc(r.help)}</p>`;
+  if (r.type === "path") {
+    const v = cfg[r.key] || (r.auto ? S.moonshine : "");
+    h += v ? `<div class="path">${esc(v)}</div>` : `<p class="note">Not picked yet: Enter or Browse opens a picker.</p>`;
+    if (r.key === "moonshine_exe" && S.root) h += `<p style="color:var(--dim)">Runtime folder:</p><div class="path">${esc(S.root)}</div>`;
+  } else if (r.type === "text") {
+    h += `<textarea id="extra" spellcheck="false" placeholder="MOONSHINE_ASYNC_SUBMIT=0">${esc(cfg.extra_env)}</textarea>`;
+  } else if (r.type === "preset") {
+    const p = presetIndex();
+    h += `<p class="opts-h head">Setups</p><ul>${PRESETS.map(([n], i) => `<li class="${i === p ? "cur" : ""}">${esc(n)}</li>`).join("")}</ul>`;
+  } else if (r.opts) {
+    const v = cfg[r.key];
+    h += `<p class="opts-h head">Options</p><ul>${r.opts.map((o) => `<li class="${String(o[0]) === String(v) ? "cur" : ""}">${esc(o[1])}</li>`).join("")}</ul>`;
+    const o = optOf(r, v);
+    if (o && o[2]) h += `<p class="note" style="margin-top:12px">${esc(o[2])}</p>`;
+    if (v === D) h += `<p class="note" style="margin-top:12px">${esc(NOT_HERE)}</p>`;
+  }
+  h += "</div>";
+  right.innerHTML = h;
+  const ta = right.querySelector("#extra");
+  if (ta) {
+    ta.addEventListener("input", () => { cfg.extra_env = ta.value; clearTimeout(ta._t); ta._t = setTimeout(save, 400); });
+    ta.addEventListener("blur", () => { cfg.extra_env = ta.value; save(); });
+  }
+}
+
+function renderHints() {
+  const k = (label, key, act) => `<div class="hint head" data-hint="${act}">${label}<span class="key">${key}</span></div>`;
+  let h = "";
+  if (auto) h = k("Apply", "Enter", "apply") + k("Cancel", "Esc", "cancel");
+  else if (askReset) h = k("Reset all to defaults?", "F", "resetall") + k("Cancel", "Esc", "cancel");
+  else if (tab === 0) h = k("Auto settings", "A", "auto") + k("Tab", "Q / E", "next") + (S.running ? k("Stop", "Del", "stop") : k("Play", "Enter", "play"));
+  else h = k("Reset all", "F", "askreset") + k("Reset", "Space", "reset") + k("Change", "&larr; / &rarr;", "right") + k("Tab", "Q / E", "next") + k("Play", "P", "play");
+  document.getElementById("hints").innerHTML = h;
+}
+
+// ------------------------------------------------------------ actions
+function curRow() { return tab === 0 ? null : selectable(TABS[tab].rows)[sel[tab]]; }
+
+function step(r, dir) {
+  if (!r) return;
+  if (r.type === "preset") {
+    const p = presetIndex();
+    const n = (p < 0 ? (dir > 0 ? 0 : PRESETS.length - 1) : (p + dir + PRESETS.length) % PRESETS.length);
+    Object.assign(cfg, PRESETS[n][1]);
+    save(); render(); return;
+  }
+  if (!r.opts) return;
+  let vals = r.opts.map((o) => o[0]);
+  if (r.type === "toggle" && cfg[r.key] !== D) vals = vals.filter((v) => v !== D);
+  let i = vals.findIndex((v) => String(v) === String(cfg[r.key]));
+  i = (i + dir + vals.length) % vals.length;
+  cfg[r.key] = vals[i];
+  save(); render();
+}
+
+function activate(r) {
+  if (!r) return;
+  if (r.type === "path") post({ cmd: "browse", what: r.key });
+  else if (r.type === "action") r.act();
+  else if (r.type === "text") document.getElementById("extra")?.focus();
+  else step(r, 1);
+}
+
+function resetRow(r) {
+  if (!r || r.type === "action" || r.type === "preset") return;
+  if (r.type === "path") { if (r.auto) { cfg[r.key] = ""; save(); } return; }
+  if (r.type === "text") { cfg.extra_env = ""; save(); render(); return; }
+  if (r.key === "after_launch") cfg[r.key] = "minimize";
+  else cfg[r.key] = r.key === "card_budget_mb" ? 0 : D;
+  save(); render();
+}
+
+function resetAll() {
+  for (const r of [...PERF, ...CONTROLS]) if (r.opts) cfg[r.key] = r.key === "card_budget_mb" ? 0 : D;
+  cfg.console = "series-s"; cfg.display_mode = "borderless";
+  askReset = false; save(); render();
+  setNotice("Performance and control settings are back to their defaults.", false);
+}
+
+function doAction(a) {
+  switch (a) {
+    case "play": if (!S.running) { setNotice("Starting...", false); post({ cmd: "play" }); } break;
+    case "stop": post({ cmd: "stop" }); break;
+    case "auto": post({ cmd: "auto" }); break;
+    case "apply":
+      if (auto) { cfg = Object.assign(cfg, auto.config); auto = null; save(); setNotice("Auto settings applied. They show on the Performance tab; change any you like.", false); render(); }
+      break;
+    case "cancel": auto = null; askReset = false; render(); break;
+    case "logs": post({ cmd: "open", what: "logs" }); break;
+    case "openlog": post({ cmd: "open", what: "log" }); break;
+    case "zip": post({ cmd: "zip_logs" }); break;
+    case "heap": post({ cmd: "nv_heap" }); break;
+    case "next": tab = (tab + 1) % TABS.length; render(); break;
+    case "reset": resetRow(curRow()); break;
+    case "askreset": askReset = true; renderHints(); break;
+    case "resetall": resetAll(); break;
+    case "right": step(curRow(), 1); break;
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-tab],[data-do],[data-hint],[data-browse],[data-step],[data-row]");
+  if (!t) return;
+  if (t.dataset.tab !== undefined) { tab = +t.dataset.tab; auto = auto && tab === 0 ? auto : auto; render(); return; }
+  if (t.dataset.do) { doAction(t.dataset.do); return; }
+  if (t.dataset.hint) { doAction(t.dataset.hint); return; }
+  if (t.dataset.browse) { post({ cmd: "browse", what: t.dataset.browse }); return; }
+  const rowEl = t.closest("[data-row]");
+  if (rowEl) {
+    const i = +rowEl.dataset.row;
+    const r = selectable(TABS[tab].rows)[i];
+    const was = sel[tab] === i;
+    sel[tab] = i;
+    if (t.dataset.step) step(r, +t.dataset.step);
+    else if (r.type === "action" || (was && r.type === "path")) activate(r);
+    else render();
+  }
+});
+document.addEventListener("dblclick", (e) => {
+  const rowEl = e.target.closest("[data-row]");
+  if (rowEl && !e.target.closest("[data-step],[data-browse]")) activate(selectable(TABS[tab].rows)[+rowEl.dataset.row]);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "TEXTAREA") { if (e.key === "Escape") e.target.blur(); return; }
+  const k = e.key.toLowerCase();
+  if (auto) { if (k === "enter") doAction("apply"); else if (k === "escape") doAction("cancel"); e.preventDefault(); return; }
+  if (askReset) { if (k === "f") doAction("resetall"); else if (k === "escape") doAction("cancel"); e.preventDefault(); return; }
+  if (k === "q") { tab = (tab + TABS.length - 1) % TABS.length; render(); }
+  else if (k === "e") { tab = (tab + 1) % TABS.length; render(); }
+  else if (k === "a") doAction("auto");
+  else if (k === "p") doAction("play");
+  else if (tab === 0) { if (k === "enter") doAction("play"); else if (k === "delete" && S.running) doAction("stop"); }
+  else if (k === "arrowdown" || k === "arrowup") {
+    const n = selectable(TABS[tab].rows).length;
+    sel[tab] = (sel[tab] + (k === "arrowdown" ? 1 : n - 1)) % n; render();
+  }
+  else if (k === "arrowleft") step(curRow(), -1);
+  else if (k === "arrowright") step(curRow(), 1);
+  else if (k === "enter") activate(curRow());
+  else if (k === " ") doAction("reset");
+  else if (k === "f") doAction("askreset");
+  else return;
+  e.preventDefault();
+});
+
+// Window controls: the bar drags the window.
+document.getElementById("bar").addEventListener("mousedown", (e) => {
+  if (e.button === 0 && !e.target.closest(".wbtn")) post({ cmd: "drag" });
+});
+document.getElementById("minbtn").addEventListener("click", () => post({ cmd: "minimize" }));
+document.getElementById("closebtn").addEventListener("click", () => post({ cmd: "close" }));
+document.addEventListener("contextmenu", (e) => { if (e.target.tagName !== "TEXTAREA") e.preventDefault(); });
+
+// ------------------------------------------------------------ messages from the window
+window.host = function (m) {
+  switch (m.type) {
+    case "state": {
+      S = m;
+      const editing = document.activeElement && document.activeElement.id === "extra";
+      cfg = JSON.parse(JSON.stringify(m.config));
+      if (editing) return;
+      render();
+      break;
+    }
+    case "auto": auto = m.rec; tab = tab === 0 || tab === 1 ? tab : 1; render(); break;
+    case "notice": setNotice(m.text, m.error); break;
+    case "tail": tail = m.line; { const t = document.getElementById("tail"); if (t) t.textContent = tail; } break;
+    case "started": tail = ""; setNotice("Started. Log: " + m.log, false); break;
+    case "exited":
+      if (m.code === 0) setNotice("The game closed.", false);
+      else setNotice("Moonshine ended with code " + m.code + ". Zip logs bundles the logs for a report.", true);
+      break;
+  }
+};
+post({ cmd: "init" });
+</script>
+</body>
+</html>

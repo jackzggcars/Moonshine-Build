@@ -41,6 +41,7 @@ developer or publisher.
 | **[Controls, Mouse & Keyboard, DualSense & Mods](docs/controls-and-input.md)** | Raw Input mouse capture, default keys, custom [`controls.example.ini`](docs/controls.example.ini), native DualSense, `mods\` loader |
 | **[Community FAQ (Q&A)](docs/faq.md)** | RAM/FPS, ray tracing and resolution defaults, 8 GB crash fix, building from source |
 | **[CLI & Environment Variables Reference](docs/environment-variables.md)** | Every `moonshine.exe` command and `MOONSHINE_*` environment switch |
+| **[Moonshine Launcher](docs/launcher.md)** | `MoonshineLauncher.exe`: a launcher window with Play, performance and control settings, and auto settings for your PC |
 | **[Launchers](docs/launchers/README.md)** | Ready-made `.bat` launchers, including `6-Play-SeriesS-30fps.bat` |
 
 ---

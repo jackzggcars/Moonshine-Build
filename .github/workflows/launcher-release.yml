@@ -1,0 +1,92 @@
+name: Launcher release
+
+# Builds MoonshineLauncher.exe on Windows and publishes it as a GitHub
+# release when a `launcher-vX.Y.Z` tag is pushed (or by hand, for a tag that
+# already exists). Nothing built is committed to the repository.
+
+on:
+  push:
+    tags: ["launcher-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (launcher-vX.Y.Z)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: launcher-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish the launcher
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test the launcher
+        run: cargo test --release -p moonshine-launcher
+
+      - name: Build the launcher
+        run: cargo build --release -p moonshine-launcher
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = $env:TAG -replace '^launcher-', ''
+          $out = Join-Path $env:RUNNER_TEMP 'dist'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item target/release/MoonshineLauncher.exe $out
+          Copy-Item docs/launcher.md (Join-Path $out 'README-launcher.md')
+          $zip = Join-Path $env:RUNNER_TEMP "MoonshineLauncher-$version.zip"
+          Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -Force
+          $exeHash = (Get-FileHash (Join-Path $out 'MoonshineLauncher.exe') -Algorithm SHA256).Hash
+          $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          $commit = git rev-parse --short HEAD
+          $notes = @"
+          Moonshine Launcher $version, built from $commit.
+
+          A desktop launcher for Moonshine Build in the F10 menu's look: Play, performance and control settings, auto settings for your PC, the game folder and executable, logs and the NVIDIA shader heap fix. See docs/launcher.md.
+
+          **Install:** extract ``MoonshineLauncher.exe`` into your ``Moonshine\`` folder (next to ``bin\``), or anywhere and pick ``moonshine.exe`` in Settings. Pick your game folder, press Auto settings, then Play. Needs Microsoft Edge WebView2 (included with Windows 11 and current Windows 10).
+
+          Shader/pipeline cache: **NONE** (the launcher does not change moonshine.exe).
+
+          | File | SHA-256 |
+          |---|---|
+          | ``MoonshineLauncher-$version.zip`` | ``$zipHash`` |
+          | ``MoonshineLauncher.exe`` | ``$exeHash`` |
+          "@
+          $notes | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'notes.md')
+          "ZIP=$zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "EXE=$(Join-Path $out 'MoonshineLauncher.exe')" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "VERSION=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = Join-Path $env:RUNNER_TEMP 'notes.md'
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $env:ZIP $env:EXE --clobber
+            gh release edit $env:TAG --notes-file $notes
+          } else {
+            gh release create $env:TAG $env:ZIP $env:EXE --title "Moonshine Launcher $env:VERSION" --notes-file $notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

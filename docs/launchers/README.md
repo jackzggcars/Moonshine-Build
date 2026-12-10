@@ -2,6 +2,9 @@
 
 Ready-to-use, pure-ASCII `.bat` launchers for the root of a Moonshine Build `Moonshine\` runtime folder (next to `bin\`, `controls.ini`, `cache\`, and `data\`).
 
+> [!TIP]
+> **Moonshine Launcher** (`MoonshineLauncher.exe`, on the [Releases page](https://github.com/jackzggcars/Moonshine-Build/releases)) does everything these files do from one window, with auto settings for your PC. See [docs/launcher.md](../launcher.md).
+
 Each launcher pairs the right input mode (`MOONSHINE_CONTROLS`) with matching on-screen button prompts (`MOONSHINE_PROMPTS`) and writes timestamped logs under `logs\`. When the game ends with a code other than `0`, the play launchers run `bin\moonshine.exe zip-logs` and print the path of the zip to attach to a report. The console window of each play launcher is titled `Moonshine Build - Series S/X (...)`; folder, file and `MOONSHINE_*` variable names are unchanged.
 
 ## Quick Usage
