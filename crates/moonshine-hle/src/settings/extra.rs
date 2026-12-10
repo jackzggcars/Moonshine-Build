@@ -142,6 +142,12 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("MOONSHINE_COPIES_ON_GRAPHICS"),
     },
     Start {
+        key: "coalesce_sends",
+        store: Store::Menu,
+        values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
+        first: Some("MOONSHINE_COALESCE_SENDS"),
+    },
+    Start {
         key: "lower_driver_compiler",
         store: Store::Menu,
         values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
@@ -338,6 +344,9 @@ pub(super) fn current(s: &State, i: usize) -> usize {
     if o.key == "copies_on_graphics" {
         return usize::from(moonshine_gpu::copies_on_graphics());
     }
+    if o.key == "coalesce_sends" {
+        return usize::from(moonshine_gpu::coalesce_sends());
+    }
     if o.key == "lower_driver_compiler" {
         return usize::from(moonshine_gpu::threadcpu::lower_driver_compiler_on());
     }
@@ -388,7 +397,7 @@ pub fn set_by_menu(var: &'static str) {
 pub(super) fn set(s: &mut State, i: usize, to: usize) {
     let o = &STARTS[i];
     let value = o.values[to].0;
-    if matches!(o.key, "async_submit" | "heap_early" | "copies_on_graphics" | "lower_driver_compiler") {
+    if matches!(o.key, "async_submit" | "heap_early" | "copies_on_graphics" | "lower_driver_compiler" | "coalesce_sends") {
         // Performance tests: at once and not kept, so a crash with one on
         // does not come back at the next start.
         let on = value == "on";
@@ -396,6 +405,8 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
             moonshine_gpu::queue::set_async_submit(on);
         } else if o.key == "copies_on_graphics" {
             moonshine_gpu::set_copies_on_graphics(on);
+        } else if o.key == "coalesce_sends" {
+            moonshine_gpu::set_coalesce_sends(on);
         } else if o.key == "lower_driver_compiler" {
             moonshine_gpu::threadcpu::set_lower_driver_compiler(on);
         } else {

@@ -126,6 +126,8 @@
         "look.start.auto_resolution.label": "Automatic resolution",
         "look.start.card_budget.about": "La memoria de la tarjeta que tiene en cuenta la capa, cuando es menor que la del sistema.",
         "look.start.card_budget.label": "Límite de VRAM",
+        "look.start.coalesce_sends.about": "The small uploads Moonshine sends to the graphics card ahead of each batch of the game's drawing go in one call instead of one each, in the same order. Fewer calls into the driver on the game's submitting thread. From VODKA. A test: takes effect at once and is off again at the next start.",
+        "look.start.coalesce_sends.label": "Fewer driver calls per submission (test)",
         "look.start.controls.about": "Qué dispositivos usa la capa: Auto (mando y teclado/ratón a la vez), solo teclado y ratón, o solo mando. Se aplica en el próximo inicio.",
         "look.start.controls.label": "Modo de entrada",
         "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",

@@ -127,6 +127,8 @@
         "look.start.auto_resolution.label": "Automatic resolution",
         "look.start.card_budget.about": "層所依據的顯示卡記憶體（低於系統回報值時）。",
         "look.start.card_budget.label": "顯示記憶體上限",
+        "look.start.coalesce_sends.about": "The small uploads Moonshine sends to the graphics card ahead of each batch of the game's drawing go in one call instead of one each, in the same order. Fewer calls into the driver on the game's submitting thread. From VODKA. A test: takes effect at once and is off again at the next start.",
+        "look.start.coalesce_sends.label": "Fewer driver calls per submission (test)",
         "look.start.controls.about": "相容層使用的輸入裝置：自動（手把與鍵鼠同時可用）、僅鍵盤與滑鼠，或僅手把。下次啟動生效。",
         "look.start.controls.label": "輸入模式",
         "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
