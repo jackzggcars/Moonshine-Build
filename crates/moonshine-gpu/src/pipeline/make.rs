@@ -453,13 +453,35 @@ fn drawn_commit_headroom_low(headroom_bytes: u64) -> bool {
     headroom_bytes < DRAWN_LOW_COMMIT_HEADROOM_BYTES
 }
 
+/// Retention paused by [`DRAWN_LOW_COMMIT_HEADROOM_BYTES`] starts again once
+/// the headroom is back above this. The menu's first compile peaks for a
+/// minute (every worker and the driver's compiler at once) and is gone in
+/// play: one 16 GB PC fell to 3.9 GB of headroom there, was back near 8 GB
+/// in play, and with the pause latched made 1254 pipelines again at their
+/// draws (43 s blocked in two minutes), each released after its use.
+const DRAWN_RESUME_COMMIT_HEADROOM_BYTES: u64 = 6 << 30;
+
+/// Whether retention is paused after a sample of `headroom_bytes`, given
+/// whether it was paused before: paused below 4 GiB, resumed above 6 GiB.
+fn drawn_commit_paused(was_paused: bool, headroom_bytes: u64) -> bool {
+    if was_paused { headroom_bytes < DRAWN_RESUME_COMMIT_HEADROOM_BYTES } else { drawn_commit_headroom_low(headroom_bytes) }
+}
+
 fn refresh_drawn_commit_guard() {
-    if DRAWN_COMMIT_LOW.load(Ordering::Relaxed) {
+    let Some(commit) = SystemCommit::sample() else { return };
+    let was = DRAWN_COMMIT_LOW.load(Ordering::Relaxed);
+    let paused = drawn_commit_paused(was, commit.headroom());
+    if was && !paused {
+        DRAWN_COMMIT_LOW.store(false, Ordering::Relaxed);
+        tracing::info!(
+            used_mib = commit.used >> 20,
+            limit_mib = commit.limit >> 20,
+            headroom_mib = commit.headroom() >> 20,
+            "pipelines: Windows commit headroom is back above 6 GiB; drawn-pipeline and quad mask variant retention resumed"
+        );
         return;
     }
-    if let Some(commit) = SystemCommit::sample()
-        && drawn_commit_headroom_low(commit.headroom())
-    {
+    if !was && paused {
         DRAWN_COMMIT_LOW.store(true, Ordering::Relaxed);
         if !DRAWN_COMMIT_WARNED.swap(true, Ordering::Relaxed) {
             tracing::warn!(
@@ -1401,9 +1423,10 @@ fn world_load_may_mark(marked: u64, commit_low: bool) -> bool {
 }
 
 /// Whether `MOONSHINE_KEEP_WORLD_LOAD` keeps the pipelines made for the world's
-/// load: opt-in, only when it is `1`.
+/// load: on unless it is `0`, `off`, `false` or `no` (at most 256 are kept, and
+/// none while the commit guard has retention paused).
 fn parse_keep_world_load(value: Option<&str>) -> bool {
-    value.is_some_and(|v| v.trim() == "1")
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
 }
 
 fn keep_world_load() -> bool {
@@ -1658,7 +1681,9 @@ fn progress() {
                         }
                         commit_warning_active = low;
                     }
-                    if keep_drawn_pipelines_enabled() && drawn_commit_headroom_low(commit.headroom()) {
+                    if keep_drawn_pipelines_enabled()
+                        && (DRAWN_COMMIT_LOW.load(Ordering::Relaxed) || drawn_commit_headroom_low(commit.headroom()))
+                    {
                         refresh_drawn_commit_guard();
                     }
                 }
@@ -2641,14 +2666,26 @@ mod tests {
     }
 
     #[test]
-    fn keep_world_load_is_off_unless_one() {
-        assert!(!parse_keep_world_load(None));
+    fn keep_world_load_is_on_unless_turned_off() {
+        assert!(parse_keep_world_load(None));
         assert!(parse_keep_world_load(Some("1")));
         assert!(parse_keep_world_load(Some(" 1 ")));
-        assert!(!parse_keep_world_load(Some("")));
-        assert!(!parse_keep_world_load(Some("junk")));
+        assert!(parse_keep_world_load(Some("")));
+        assert!(parse_keep_world_load(Some("junk")));
+        assert!(!parse_keep_world_load(Some("off")));
         assert!(!parse_keep_world_load(Some("0")));
         assert!(!parse_keep_world_load(Some(" 0 ")));
+    }
+
+    #[test]
+    fn drawn_retention_pauses_below_4_gib_and_resumes_above_6() {
+        const GIB: u64 = 1 << 30;
+        assert!(!drawn_commit_paused(false, 5 * GIB));
+        assert!(drawn_commit_paused(false, 3 * GIB));
+        // Paused, it stays paused between the two floors and resumes above 6.
+        assert!(drawn_commit_paused(true, 5 * GIB));
+        assert!(!drawn_commit_paused(true, 7 * GIB));
+        assert!(!drawn_commit_paused(true, 6 * GIB));
     }
 
     #[test]
