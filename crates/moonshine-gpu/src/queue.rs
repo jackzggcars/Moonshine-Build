@@ -116,6 +116,12 @@ enum Held {
     Signal(crate::fence::FenceRef, u64),
     /// A PIX marker/event operation ordered behind held waits/submissions.
     Pix(PixOp),
+    /// In the place of the submission at the front while a pass sends it
+    /// with the queue's `held` lock let go ([`drain_held_with`]): the queue
+    /// still holds something, so a signal, a wait or a submission the title
+    /// gives it meanwhile goes behind the one being sent, without waiting
+    /// for the pass to prepare it.
+    Sending,
 }
 
 /// The queues that hold something (their addresses). A queue is taken off
@@ -123,10 +129,10 @@ enum Held {
 /// reads a queue through it holds one of the two.
 static WAITING: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
-/// One pass of [`release_held`] at a time. A queue's own submissions keep
-/// their order without it: a pass holds the queue's `held` lock from
-/// taking a submission off its front until the submission is sent, so a
-/// second pass cannot send the one behind it first. What it orders is the
+/// One pass of [`release_held`] at a time. It keeps a queue's own
+/// submissions in order: a pass sends the one at a queue's front with the
+/// queue's `held` lock let go ([`Held::Sending`] in its place), and a second
+/// pass could otherwise send the one behind it first. It also orders the
 /// pass's last word, [`STANDS_AT_VALUE`]: each pass says whether a queue
 /// is left standing at an unmet memory value, and with two passes at once
 /// an older pass's "no" could land after a newer pass's "yes", and the
@@ -574,11 +580,14 @@ fn drain_held_with(all: bool, mut on_pix: impl FnMut(&Queue, PixOp)) {
             // SAFETY: a live queue: one is freed and taken off the list
             // only with `RELEASING` held, which this pass holds
             // ([`release`]).
-            let held = unsafe { &(*(q as *const Queue)).held };
-            let mut held = lock(held);
+            let held_lock = unsafe { &(*(q as *const Queue)).held };
+            let mut held = lock(held_lock);
             loop {
                 let met = match held.first() {
                     None => break,
+                    // Being sent by another pass (not while passes take
+                    // [`RELEASING`] one at a time): what is behind it waits.
+                    Some(Held::Sending) => break,
                     Some(Held::Wait(fence, value))
                         if !all && crate::fence::value(fence.as_this()) < *value =>
                     {
@@ -593,7 +602,20 @@ fn drain_held_with(all: bool, mut on_pix: impl FnMut(&Queue, PixOp)) {
                     },
                     Some(_) => None,
                 };
-                match held.remove(0) {
+                // A submission is sent with the lock let go (`Held::Sending`
+                // keeps its place): its preparing takes milliseconds, and the
+                // title's queue calls (`ExecuteCommandLists`, `Signal`) take
+                // the lock to add to the queue. With the submissions sent by
+                // our thread ([`async_submit`]) they waited for each one to
+                // be prepared (one run: 2 ms a submission, 0.5 ms a signal,
+                // 13 to 22 ms a frame of the title's thread in those calls).
+                let front = if matches!(held.first(), Some(Held::Run(..))) {
+                    std::mem::replace(&mut held[0], Held::Sending)
+                } else {
+                    held.remove(0)
+                };
+                match front {
+                    Held::Sending => unreachable!("stopped at above"),
                     Held::Wait(..) => {}
                     Held::Value(wait) => {
                         // The part behind the wait goes behind the write
@@ -636,14 +658,16 @@ fn drain_held_with(all: bool, mut on_pix: impl FnMut(&Queue, PixOp)) {
                         // each range shaders write compared once).
                         #[cfg(feature = "diagnostics")]
                         {
-                            let waits = held.iter().take_while(|h| matches!(h, Held::Value(_))).count();
+                            // Behind `Held::Sending`, this one's place.
+                            let waits = held.iter().skip(1).take_while(|h| matches!(h, Held::Value(_))).count();
                             if waits > 0
-                                && matches!(held.get(waits), Some(Held::Run(..)))
-                                && held[..waits].iter().all(|h| matches!(h, Held::Value(w) if w.met()))
+                                && matches!(held.get(1 + waits), Some(Held::Run(..)))
+                                && held[1..=waits].iter().all(|h| matches!(h, Held::Value(w) if w.met()))
                             {
                                 crate::copystat::add(crate::copystat::C::PartsTogether, 1);
                             }
                         }
+                        drop(held);
                         if crate::host::late()
                             && let Some(host) = crate::host::host()
                         {
@@ -670,6 +694,9 @@ fn drain_held_with(all: bool, mut on_pix: impl FnMut(&Queue, PixOp)) {
                                 crate::list::recycle(lists, &order);
                             }
                         }
+                        held = lock(held_lock);
+                        debug_assert!(matches!(held.first(), Some(Held::Sending)));
+                        held.remove(0);
                         // Sent: what was retired meanwhile can be stamped behind it.
                         crate::host::held_run_sent();
                         if all {
@@ -798,6 +825,7 @@ pub(crate) fn held_report() -> Vec<String> {
             }
             Some(Held::Value(wait)) => format!("{wait:?} (in memory now: {:?})", wait.now()),
             Some(Held::Run(_, order, _)) => format!("a submission of {} lists", order.len()),
+            Some(Held::Sending) => "a submission being sent".to_string(),
             Some(Held::Signal(fence, value)) => format!("a signal of the fence {:#x} to {value}", fence.addr()),
             Some(Held::Pix(op)) => match op {
                 PixOp::SetMarker(name) => format!("a PIX marker ({name})"),
@@ -2112,6 +2140,67 @@ mod tests {
         assert_eq!(release_com(q), 0);
         assert_eq!(refs(gate), 1, "releasing the queue must drop held fence references");
         assert_eq!(release_com(gate), 0);
+    }
+
+    /// While a pass sends a queue's front submission with the queue's lock
+    /// let go (`Held::Sending` in its place), the title's queue calls go
+    /// behind it at once: a signal is held, not set ahead of the submission
+    /// it follows, and is set when the pass has taken its place back.
+    #[test]
+    fn calls_during_a_send_go_behind_it_without_waiting() {
+        let mut fence: This = std::ptr::null();
+        assert_eq!(
+            crate::fence::create(std::ptr::null(), 0, 0, &crate::fence::FENCE_IIDS[0], &mut fence),
+            S_OK
+        );
+        let desc = QueueDesc {
+            kind: 0,
+            priority: 0,
+            flags: 0,
+            nodes: 0,
+        };
+        let mut q: This = std::ptr::null();
+        assert_eq!(create(std::ptr::null(), &raw const desc, &QUEUE_IIDS[0], &mut q), S_OK);
+        let release_com = |obj: This| -> u32 {
+            let rel: extern "system" fn(This) -> u32 = unsafe { std::mem::transmute(*(*obj).table().add(2)) };
+            rel(obj)
+        };
+
+        // A pass is sending the front submission (its lock let go).
+        lock(&queue(q).held).push(Held::Sending);
+        lock(&WAITING).push(q as usize);
+        let (qa, fa) = (q as usize, fence as usize);
+        let called = std::thread::spawn(move || {
+            let (q, fence) = (qa as This, fa as This);
+            assert_eq!(signal(q, fence, 7), S_OK);
+        });
+        called.join().unwrap();
+        assert_eq!(crate::fence::value(fence), 0, "a signal must not pass the submission being sent");
+        // A pass meanwhile stops at the place being sent.
+        {
+            let _guard = releasing(Releaser::Fence);
+            drain_held_with(false, |_, _| {});
+        }
+        assert_eq!(crate::fence::value(fence), 0, "a pass must not run past the submission being sent");
+        {
+            let held = lock(&queue(q).held);
+            assert!(matches!(
+                held.as_slice(),
+                [Held::Sending, Held::Signal(_, 7)]
+            ));
+        }
+
+        // The pass takes its place back; the next pass runs what is behind it.
+        lock(&queue(q).held).remove(0);
+        {
+            let _guard = releasing(Releaser::Fence);
+            drain_held_with(false, |_, _| {});
+        }
+        assert_eq!(crate::fence::value(fence), 7);
+        assert!(lock(&queue(q).held).is_empty());
+        assert!(!lock(&WAITING).contains(&(q as usize)));
+        assert_eq!(release_com(q), 0);
+        assert_eq!(release_com(fence), 0);
     }
 
     /// Suspend returns only once what was sent to the card has landed: with
