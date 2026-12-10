@@ -1581,11 +1581,79 @@ pub(crate) fn shown_after_let_go(texture: &ID3D12Resource, slot: u32, by: &str) 
     }
 }
 
+/// Submissions a title queue holds that are not sent yet
+/// (`crate::queue`'s held runs: those our submitting thread has still to
+/// send, and those behind a fence wait). They have no number yet, so
+/// nothing they use could be stamped with one: while any is held, what is
+/// retired is parked ([`PARKED`]) instead.
+static HELD_RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One thing retired while a submission was held ([`HELD_RUNS`]).
+enum Parked {
+    Retire(Retired),
+    Release(usize, Box<dyn std::any::Any + Send>),
+}
+
+/// What was retired while submissions were held: retired again once none
+/// is, by then sent, so stamped behind every one of them.
+static PARKED: Mutex<Vec<Parked>> = Mutex::new(Vec::new());
+
+/// A title queue holds one more submission not yet sent.
+pub(crate) fn held_run_added() {
+    let _parked = PARKED.lock().unwrap_or_else(|e| e.into_inner());
+    HELD_RUNS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// A held submission was sent (its number taken): once none is held, what
+/// was parked is retired again behind them all.
+pub(crate) fn held_run_sent() {
+    let parked = {
+        let mut parked = PARKED.lock().unwrap_or_else(|e| e.into_inner());
+        let was = HELD_RUNS
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_sub(1)))
+            .unwrap_or(0);
+        let left = was.saturating_sub(1);
+        if left > 0 || parked.is_empty() {
+            return;
+        }
+        std::mem::take(&mut *parked)
+    };
+    for p in parked {
+        match p {
+            Parked::Retire(object) => retire(object),
+            Parked::Release(bytes, object) => retire_release(bytes, object),
+        }
+    }
+}
+
+/// Parks `make()` while a submission is held ([`HELD_RUNS`]): whether it
+/// was (`make` is called only then).
+fn park(make: impl FnOnce() -> Parked) -> bool {
+    if HELD_RUNS.load(Ordering::SeqCst) == 0 {
+        return false;
+    }
+    let mut parked = PARKED.lock().unwrap_or_else(|e| e.into_inner());
+    if HELD_RUNS.load(Ordering::SeqCst) == 0 {
+        return false;
+    }
+    parked.push(make());
+    true
+}
+
 /// Drops `object` once every submission running now has finished: at once
 /// if none is.
 pub(crate) fn retire<T: 'static>(object: T) {
     #[cfg(test)]
     run_retire_entry_hook();
+    let object = if HELD_RUNS.load(Ordering::SeqCst) == 0 {
+        object
+    } else {
+        let mut slot = Some(object);
+        if park(|| Parked::Retire(Retired(Box::new(slot.take().expect("taken once"))))) {
+            return;
+        }
+        slot.expect("not taken: nothing parked")
+    };
     if let Some(_gate) = try_enter_idle_retire_gate() {
         RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
         drop(object);
@@ -1636,6 +1704,15 @@ const REAPER_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
     #[cfg(test)]
     run_retire_entry_hook();
+    let object = if HELD_RUNS.load(Ordering::SeqCst) == 0 {
+        object
+    } else {
+        let mut slot = Some(object);
+        if park(|| Parked::Release(bytes, Box::new(slot.take().expect("taken once")))) {
+            return;
+        }
+        slot.expect("not taken: nothing parked")
+    };
     if let Some(_gate) = try_enter_idle_retire_gate() {
         RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
         drop(object);

@@ -83,6 +83,11 @@ impl Queue {
 
 impl Drop for Queue {
     fn drop(&mut self) {
+        // Submissions it still held go unsent: no longer counted as held.
+        let held = self.held.get_mut().unwrap_or_else(|e| e.into_inner());
+        for _ in held.iter().filter(|h| matches!(h, Held::Run(..))) {
+            crate::host::held_run_sent();
+        }
         self.drop_pix_with_cell(crate::host::host_cell());
     }
 }
@@ -420,6 +425,7 @@ fn submit_cut(this: This, lists: &[This]) {
             let mut held = lock(&queue(this).held);
             for (waits, taken, order) in parts {
                 held.extend(waits.into_iter().map(Held::Value));
+                crate::host::held_run_added();
                 held.push(Held::Run(taken, order, [0; 2]));
             }
         }
@@ -564,6 +570,8 @@ fn drain_held_with(all: bool, mut on_pix: impl FnMut(&Queue, PixOp)) {
                                 crate::list::recycle(lists, &order);
                             }
                         }
+                        // Sent: what was retired meanwhile can be stamped behind it.
+                        crate::host::held_run_sent();
                         if all {
                             #[cfg(feature = "diagnostics")]
                             crate::copystat::add(crate::copystat::C::Forced, 1);
@@ -854,6 +862,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         }
         let kept = hold(this, || {
             let (taken, order) = crate::list::detach(lists);
+            crate::host::held_run_added();
             Held::Run(taken, order, [0; 2])
         });
         // Diagnostics: the order submissions are made in, next to the
