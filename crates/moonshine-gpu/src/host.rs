@@ -143,6 +143,9 @@ static RETIRED: Mutex<Vec<(u64, Retired)>> = Mutex::new(Vec::new());
 static RETIRED_QUEUED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Submissions started and finished (waited for).
 static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The fed heap's early sends ([`Host::heap_send_early`]) since the last copy line.
+static HEAP_EARLY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FINISHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Packed pre-[`STARTED`] registration and idle retire-gate state:
 /// - bits `0..40` (`& REG_TOKEN_MASK`): monotonic submit registration token issued atomically
@@ -1065,7 +1068,7 @@ pub(crate) fn copy_line(frames: f64) {
     copy_say!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
-         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached",
+         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached; early sends of the fed heap's copies {:.1}",
         h.0,
         h.1,
         o.0,
@@ -1078,6 +1081,7 @@ pub(crate) fn copy_line(frames: f64) {
         n(c[COPY_SIGNAL_COUNT]),
         n(waits[0]),
         n(waits[1]),
+        n(HEAP_EARLY.swap(0, Ordering::Relaxed)),
     );
 }
 
@@ -8535,6 +8539,20 @@ impl Host {
     /// work so [`Host::copy_queue`] can advance and signal concurrently with
     /// CPU submission preparation. Called under the submission lock, as
     /// [`Host::copy_send`] is.
+    /// The fed heap's copies queued so far go to the copy queue now, ahead
+    /// of the next submission, where no submission is being made (the
+    /// submission lock is free): they run while the title still records,
+    /// and the next submission's queue finds them done
+    /// ([`Host::behind_copies`]). Their lists and staging pieces are kept
+    /// until the next submission has finished, which goes behind them.
+    pub(crate) fn heap_send_early(&self) {
+        let Ok(_submitted) = self.submitted.try_lock() else { return };
+        let next = STARTED.load(Ordering::SeqCst) + 1;
+        crate::heapfeed::send(self, next);
+        self.signal_copies();
+        HEAP_EARLY.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn signal_copies(&self) {
         if COPIES_UNSIGNALLED.swap(false, Ordering::Relaxed) {
             let value = self.copy_sent.load(Ordering::Acquire) + 1;

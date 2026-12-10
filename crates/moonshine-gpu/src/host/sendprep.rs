@@ -25,7 +25,7 @@ const REPORT: u8 = 1;
 const LIVE: u8 = 2;
 
 /// A call below this weight (steps and 64 KiB units of bytes) is not split.
-const MIN_WEIGHT: u64 = 256;
+const MIN_WEIGHT: u64 = 64;
 
 /// Boundaries looked at and found not closed, at most, in one call.
 const MAX_TRIES: usize = 4;
@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn only_heavy_batches_are_split_at_title_list_boundaries() {
-        let mut lists = [63, 64, 128].map(|weight| Summary { weight, ..Summary::default() });
+        let mut lists = [15, 16, 32].map(|weight| Summary { weight, ..Summary::default() });
         assert_eq!(cut_bounds(&lists, 3), [0, 3]);
         lists[0].weight += 1;
         assert_eq!(cut_bounds(&lists, 3), [0, 1, 2, 3]);

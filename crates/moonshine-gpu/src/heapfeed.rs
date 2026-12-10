@@ -287,6 +287,42 @@ static RANGE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Whether copies are queued (asked at every submission).
 static QUEUED: AtomicBool = AtomicBool::new(false);
 
+/// Bytes of the copies queued since the last send ([`send`]), for the
+/// early send ([`early`]).
+static QUEUED_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `MOONSHINE_HEAP_EARLY_KB`: once this many KiB of copies are queued, an
+/// announcing thread sends them to the copy queue at once where no
+/// submission is being made (`Host::heap_send_early`), so the copy queue
+/// runs them while the title still records and the next submission finds
+/// them done instead of waiting for them. `0`: off, the copies go only
+/// ahead of each submission. Default 1024.
+fn early_bytes() -> u64 {
+    static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        let kb = std::env::var("MOONSHINE_HEAP_EARLY_KB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(1024);
+        if kb > 0 {
+            tracing::info!(kb, "the fed graphics heap: copies go to the copy queue early, once this many KiB wait (MOONSHINE_HEAP_EARLY_KB=0: off)");
+        }
+        kb << 10
+    })
+}
+
+/// After an announcement: where enough copies wait ([`early_bytes`]),
+/// they go to the copy queue now (`Host::heap_send_early`).
+fn early() {
+    let at = early_bytes();
+    if at == 0 || QUEUED_BYTES.load(Ordering::Relaxed) < at {
+        return;
+    }
+    if let Some(host) = crate::host::host() {
+        host.heap_send_early();
+    }
+}
+
 /// Since the last frame line: per [`Event`], copies queued and their bytes;
 /// then ranges refused (in the card's own memory) and their bytes; ranges
 /// dropped before the card buffer was made and their bytes; reads of title
@@ -370,8 +406,10 @@ impl Feed {
         {
             prev.len = merged_len;
             prev.pieces += 1;
+            QUEUED_BYTES.fetch_add(len, Ordering::Relaxed);
             return;
         }
+        QUEUED_BYTES.fetch_add(len, Ordering::Relaxed);
         let was_empty = self.queued.is_empty();
         self.queued.push(Queued { buffer, offset, arena, at, len, pieces: 1 });
         if was_empty {
@@ -695,7 +733,10 @@ pub fn written(address: usize, len: usize, event: Event) {
         count(HELD_US, held.elapsed().as_micros() as u64);
         // Made for a range that came out otherwise: dropped unlocked.
         drop(made.take());
-        let Some((want, a)) = wanted else { return };
+        let Some((want, a)) = wanted else {
+            early();
+            return;
+        };
         match want.make() {
             Some(m) => made = Some(m),
             None => {
@@ -1773,6 +1814,7 @@ pub(crate) fn take_for_send(number: u64) -> Option<(Vec<Queued>, ID3D12Resource)
     let (queued, buffer) = {
         let mut feed = feed();
         QUEUED.store(false, Ordering::Release);
+        QUEUED_BYTES.store(0, Ordering::Relaxed);
         if feed.queued.is_empty() {
             return None;
         }
@@ -1795,6 +1837,7 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
     let (queued, buffer) = {
         let mut feed = feed();
         QUEUED.store(false, Ordering::Release);
+        QUEUED_BYTES.store(0, Ordering::Relaxed);
         if feed.queued.is_empty() {
             return;
         }
