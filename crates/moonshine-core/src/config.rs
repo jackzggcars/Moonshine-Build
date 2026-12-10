@@ -128,7 +128,10 @@ fn home_in(base: &Path) -> PathBuf {
             home
         }
         Err(e) => {
-            println!("data           {} kept: it could not be moved to {} ({e})", old.display(), home.display());
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                println!("data           {} kept: it could not be moved to {} ({e}); a file in it is open, so it is used as it is", old.display(), home.display());
+            });
             old
         }
     }

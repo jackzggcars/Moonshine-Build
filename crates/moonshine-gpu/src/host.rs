@@ -3151,7 +3151,7 @@ fn create() -> windows::core::Result<Host> {
         if crate::slfg::backend_streamline() {
             crate::slfg::init();
         }
-        tracing::info!(build = build_name(), "Moonshine Build (github.com/larpcity/larp): moonshine build {}", build_name());
+        tracing::info!(build = build_name(), "Moonshine Build (github.com/jackzggcars/Moonshine-Build): moonshine build {}", build_name());
         let native = !on_wine();
         // PIX can also launch this process with the GPU capturer already loaded.
         let pix = native
