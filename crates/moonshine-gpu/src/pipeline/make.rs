@@ -64,11 +64,12 @@ pub(crate) struct Pending {
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
     dropped: Mutex<Option<(u64, u64, u64)>>,
-    /// A budgeted wait already dropped a draw or dispatch with this
-    /// pipeline: never budget-drop it again (`ready` waits in full), so a
-    /// one-time draw unknown to [`Pending::lasting`] can only be lost once
-    /// per pipeline, not forever (#335).
-    dropped_once: AtomicBool,
+    /// When a budgeted wait first dropped a draw with this pipeline (ms on
+    /// [`crate::host::now_ms`], 0: never). Its draws may be dropped while it
+    /// is made for [`DROP_WINDOW_MS`] from then, and are waited for in full
+    /// after (`ready`), so a one-time draw unknown to [`Pending::lasting`] is
+    /// lost for no more than that window, never forever (#335).
+    dropped_at_ms: AtomicU64,
     /// The quad mask variant of this one's pipeline ([`Pending::quad_of`]),
     /// made with its graphics state.
     base: Option<Arc<Pending>>,
@@ -104,7 +105,7 @@ impl Pending {
             world: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
-            dropped_once: AtomicBool::new(false),
+            dropped_at_ms: AtomicU64::new(0),
             base: None,
         }
     }
@@ -125,7 +126,7 @@ impl Pending {
             world: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
-            dropped_once: AtomicBool::new(false),
+            dropped_at_ms: AtomicU64::new(0),
             base: Some(base.clone()),
         }
     }
@@ -869,11 +870,20 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     }
     if p.made.get().is_none() {
         start(p, REQUESTED);
+        let now = crate::host::now_ms();
+        let budget = pipeline_wait_budget().filter(|_| {
+            drops_allowed(
+                PHASES_DONE.load(Ordering::Relaxed),
+                HOLD.load(Ordering::Relaxed),
+                PHASES_DONE_MS.load(Ordering::Relaxed),
+                now,
+            )
+        });
         match budgeted_wait(
             p.lasting(),
             p.base.is_some(),
-            p.dropped_once.load(Ordering::Relaxed),
-            pipeline_wait_budget(),
+            drop_window_closed(p.dropped_at_ms.load(Ordering::Relaxed), now),
+            budget,
             quad_variant_waits(),
         ) {
             BudgetedWait::SkipQuadVariant => {
@@ -885,10 +895,11 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
             BudgetedWait::Wait(budget) => {
                 wait_budgeted(p, frame, budget);
                 if p.made.get().is_none() {
-                    // This pipeline has now lost a draw to the budget once;
-                    // the next ask waits in full (below), so an unknown
-                    // one-time draw can only be lost once, never forever.
-                    p.dropped_once.store(true, Ordering::Relaxed);
+                    // A draw with it is dropped: its window of drops starts
+                    // now, if not before; once it closes, the next ask waits
+                    // in full, so an unknown one-time draw is not lost forever.
+                    let _ = p.dropped_at_ms.compare_exchange(0, now.max(1), Ordering::Relaxed, Ordering::Relaxed);
+                    DROPPED_WHILE_MADE.fetch_add(1, Ordering::Relaxed);
                 }
             }
             BudgetedWait::DefaultPath => {
@@ -957,13 +968,52 @@ fn quad_variant_waits() -> bool {
     })
 }
 
+/// `MOONSHINE_PIPELINE_WAIT_MS`: `0` turns the budget off; unset, or not a
+/// number, gives [`DEFAULT_WAIT_BUDGET_MS`].
 fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
-    let ms = raw?.trim().parse::<u64>().ok()?;
+    let ms = raw.and_then(|r| r.trim().parse::<u64>().ok()).unwrap_or(DEFAULT_WAIT_BUDGET_MS);
     (ms > 0).then(|| Duration::from_millis(ms))
 }
 
-/// Opt-in per-frame wait budget (`MOONSHINE_PIPELINE_WAIT_MS=<ms>`) for
-/// non-lasting graphics pipelines. Unset or 0 keeps the default wait path.
+/// The per-frame wait budget for graphics pipelines in play, unless
+/// `MOONSHINE_PIPELINE_WAIT_MS` says otherwise. One 16 GB PC's warm runs
+/// still made 1652 pipelines at their draws, 59 s blocked in four
+/// minutes: up to 2.8 s at once for one pipeline the driver had dropped
+/// from its own cache. Waited for in full, each froze the picture for that
+/// long; dropped, the object it draws is missing for those frames.
+const DEFAULT_WAIT_BUDGET_MS: u64 = 4;
+
+/// How long after its first dropped draw a pipeline's draws may still be
+/// dropped while it is made ([`Pending::dropped_at_ms`]); waited for in
+/// full after it.
+const DROP_WINDOW_MS: u64 = 1500;
+
+/// How long after the render phases are built ([`PHASES_DONE`]) draws are
+/// still waited for in full: the world's first frames draw what it then
+/// carries from frame to frame (the sky's and the lights' caches), which a
+/// drop would leave wrong.
+const SETTLE_AFTER_PHASES_MS: u64 = 10_000;
+
+/// When the render phases were built ([`crate::host::now_ms`], 0: not yet).
+static PHASES_DONE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Draws dropped while their pipeline was being made, in all.
+static DROPPED_WHILE_MADE: AtomicU64 = AtomicU64::new(0);
+
+/// Whether draws may be dropped for the budget at all: only in play, once
+/// the render phases are built and [`SETTLE_AFTER_PHASES_MS`] has passed;
+/// never at the menu's hold or during the world's load.
+fn drops_allowed(phases_done: bool, holding: bool, phases_done_ms: u64, now_ms: u64) -> bool {
+    phases_done && !holding && phases_done_ms != 0 && now_ms.saturating_sub(phases_done_ms) >= SETTLE_AFTER_PHASES_MS
+}
+
+/// Whether a pipeline's window of drops ([`DROP_WINDOW_MS`]) is over.
+fn drop_window_closed(dropped_at_ms: u64, now_ms: u64) -> bool {
+    dropped_at_ms != 0 && now_ms.saturating_sub(dropped_at_ms) >= DROP_WINDOW_MS
+}
+
+/// The per-frame wait budget ([`DEFAULT_WAIT_BUDGET_MS`]) for non-lasting
+/// graphics pipelines in play.
 fn pipeline_wait_budget() -> Option<Duration> {
     static BUDGET: OnceLock<Option<Duration>> = OnceLock::new();
     *BUDGET.get_or_init(|| {
@@ -971,7 +1021,9 @@ fn pipeline_wait_budget() -> Option<Duration> {
         if let Some(d) = budget {
             tracing::info!(
                 budget_ms = d.as_millis() as u64,
-                "pipelines: graphics pipelines use opt-in per-frame wait budget (MOONSHINE_PIPELINE_WAIT_MS)"
+                drop_window_ms = DROP_WINDOW_MS,
+                settle_after_world_ms = SETTLE_AFTER_PHASES_MS,
+                "pipelines: in play, a draw waits this long per frame for a graphics pipeline being made, then is dropped while it is made (MOONSHINE_PIPELINE_WAIT_MS=0: wait in full)"
             );
         }
         budget
@@ -1157,6 +1209,7 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
                 compiled_driver_ms = format_args!("{:.1}", compiled.total_ms),
                 compiled_longest_ms = format_args!("{:.1}", compiled.longest_ms),
                 blocked_ms_total = format_args!("{:.3}", blocked_ms()),
+                draws_dropped_while_made = DROPPED_WHILE_MADE.load(Ordering::Relaxed),
                 "pipeline: a draw or dispatch waited for its pipeline in play"
             );
         }
@@ -1819,6 +1872,7 @@ pub fn wait_until_all_made() {
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
+    PHASES_DONE_MS.store(crate::host::now_ms().max(1), Ordering::Relaxed);
     PHASES_DONE.store(true, Ordering::Relaxed);
     tracing::info!(
         queued_at_its_start = waiting,
@@ -3064,15 +3118,37 @@ mod tests {
     }
 
     #[test]
-    fn parse_wait_budget_handles_opt_in_values() {
-        assert_eq!(parse_wait_budget(None), None);
-        assert_eq!(parse_wait_budget(Some("")), None);
+    fn parse_wait_budget_is_on_by_default_and_off_at_zero() {
+        let default = Some(Duration::from_millis(DEFAULT_WAIT_BUDGET_MS));
+        assert_eq!(parse_wait_budget(None), default);
+        assert_eq!(parse_wait_budget(Some("")), default);
+        assert_eq!(parse_wait_budget(Some("-5")), default);
+        assert_eq!(parse_wait_budget(Some("invalid")), default);
         assert_eq!(parse_wait_budget(Some("0")), None);
         assert_eq!(parse_wait_budget(Some(" 0 ")), None);
-        assert_eq!(parse_wait_budget(Some("-5")), None);
-        assert_eq!(parse_wait_budget(Some("invalid")), None);
         assert_eq!(parse_wait_budget(Some("8")), Some(Duration::from_millis(8)));
         assert_eq!(parse_wait_budget(Some(" 12 ")), Some(Duration::from_millis(12)));
+    }
+
+    #[test]
+    fn draws_are_dropped_only_in_play_after_the_world_settles() {
+        let done = 100_000;
+        // Not before the render phases are built, nor at the menu's hold.
+        assert!(!drops_allowed(false, false, 0, done + SETTLE_AFTER_PHASES_MS));
+        assert!(!drops_allowed(true, true, done, done + SETTLE_AFTER_PHASES_MS));
+        // Not in the world's first seconds.
+        assert!(!drops_allowed(true, false, done, done + SETTLE_AFTER_PHASES_MS - 1));
+        assert!(drops_allowed(true, false, done, done + SETTLE_AFTER_PHASES_MS));
+    }
+
+    #[test]
+    fn a_pipelines_drops_end_after_its_window() {
+        // Never dropped: open.
+        assert!(!drop_window_closed(0, 5_000_000));
+        let first = 1_000_000;
+        assert!(!drop_window_closed(first, first));
+        assert!(!drop_window_closed(first, first + DROP_WINDOW_MS - 1));
+        assert!(drop_window_closed(first, first + DROP_WINDOW_MS));
     }
 
     #[test]
