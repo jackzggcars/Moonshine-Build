@@ -151,6 +151,8 @@
         "look.start.heap_early.label": "Early copies (test)",
         "look.start.invert_y.about": "Muovendo il mouse in avanti si guarda in basso.",
         "look.start.invert_y.label": "Inverti asse Y del mouse",
+        "look.start.lower_driver_compiler.about": "The graphics driver's own shader compiler threads run below normal priority while you play, so they take less of the processor from the game. From VODKA. A test: takes effect within 5 seconds and is off again at the next start.",
+        "look.start.lower_driver_compiler.label": "Quieter driver shader compiler (test)",
         "look.start.mfg_unlocker.about": "Attiva lo sblocco integrato della generazione multi-frame (da 2x a 6x su RTX 40/50) e carica una DLL mfg\\ esterna se presente (RTX 30/20, richiede i file di NVIDIA Streamline nella cartella streamline).",
         "look.start.mfg_unlocker.label": "MFG Unlocker",
         "look.start.panel_color.about": "Il colore dello sfondo dietro ai pannelli. Applicato subito.",

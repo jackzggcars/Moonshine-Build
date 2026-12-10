@@ -84,6 +84,125 @@ pub(crate) fn line() {
     );
 }
 
+/// `MOONSHINE_LOWER_DRIVER_COMPILER`: the graphics driver's own shader
+/// compiler threads (the runtime's "D3D Background Thread"s, NVIDIA's
+/// compiler pool) run below normal priority once the title plays, so on a
+/// processor of six cores they take less of it from the title's threads
+/// and ours. Off by default: a thread of ours that makes a pipeline waits
+/// for them inside the driver, and a busy title can keep them from running
+/// (from VODKA by skuza, GPL-3.0, where it is opt-in for that reason).
+/// 0: not read yet, 1 off, 2 on.
+static LOWER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Whether the driver's compiler threads are to run below normal ([`LOWER`]).
+pub fn lower_driver_compiler_on() -> bool {
+    match LOWER.load(Relaxed) {
+        0 => {
+            let on = std::env::var("MOONSHINE_LOWER_DRIVER_COMPILER")
+                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
+            let _ = LOWER.compare_exchange(0, if on { 2 } else { 1 }, Relaxed, Relaxed);
+            LOWER.load(Relaxed) == 2
+        }
+        v => v == 2,
+    }
+}
+
+/// Turns [`LOWER`] on or off (the menu); it takes effect at the next report.
+pub fn set_lower_driver_compiler(on: bool) {
+    LOWER.store(if on { 2 } else { 1 }, Relaxed);
+}
+
+/// The driver threads set below normal ([`driver_compilers`]).
+static LOWERED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Whether a thread of this name is the runtime's background compiler.
+fn is_compiler_name(name: &str) -> bool {
+    name.starts_with("D3D Background Thread")
+}
+
+/// Which of the threads (`(id, name, start module, start address)`) are
+/// the driver's compilers: named so, started in NVIDIA's compiler, or three
+/// or more started at one place in NVIDIA's driver (its worker pool).
+fn compilers(threads: &[(u32, String, String, usize)]) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut pools: HashMap<usize, Vec<u32>> = HashMap::new();
+    for (t, name, module, start) in threads {
+        if is_compiler_name(name) || module.eq_ignore_ascii_case("nvgpucomp64.dll") {
+            out.push(*t);
+        } else if module.eq_ignore_ascii_case("nvwgf2umx.dll") {
+            pools.entry(*start).or_default().push(*t);
+        }
+    }
+    for (_, pool) in pools {
+        if pool.len() >= 3 {
+            out.extend(pool);
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Sets the driver's compiler threads below normal while [`LOWER`] is on
+/// and the title plays (not held at its menu while pipelines are made,
+/// where they have the processor to themselves), and back otherwise. Run
+/// with each report.
+pub(crate) fn driver_compilers() {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL};
+    let want = lower_driver_compiler_on() && !crate::pipeline::holding_input();
+    let mut lowered = LOWERED.lock().unwrap_or_else(|e| e.into_inner());
+    if !want {
+        if !lowered.is_empty() {
+            let n = lowered.len();
+            for t in lowered.drain(..) {
+                set_priority(t, THREAD_PRIORITY_NORMAL);
+            }
+            tracing::info!(threads = n, "driver compiler threads: back to normal priority");
+        }
+        return;
+    }
+    let threads: Vec<(u32, String, String, usize)> = snapshot()
+        .into_iter()
+        .map(|(t, _)| {
+            let name = crate::stall::name_of(t);
+            let start = if is_compiler_name(&name) { None } else { start_address(t) };
+            let module = start.and_then(module_of).unwrap_or_default();
+            (t, name, module, start.unwrap_or(0))
+        })
+        .collect();
+    let found = compilers(&threads);
+    let before = lowered.len();
+    lowered.retain(|t| threads.iter().any(|(u, ..)| u == t));
+    let mut newly = 0;
+    for t in found {
+        if !lowered.contains(&t) && set_priority(t, THREAD_PRIORITY_BELOW_NORMAL) {
+            lowered.push(t);
+            newly += 1;
+        }
+    }
+    if newly > 0 || lowered.len() != before {
+        tracing::info!(
+            threads = lowered.len(),
+            "driver compiler threads: below normal priority while the title plays (MOONSHINE_LOWER_DRIVER_COMPILER)"
+        );
+    }
+}
+
+/// Sets another thread's priority; whether it was set.
+fn set_priority(thread: u32, priority: i32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenThread, SetThreadPriority, THREAD_SET_LIMITED_INFORMATION};
+    // SAFETY: a handle opened and closed here.
+    unsafe {
+        let handle = OpenThread(THREAD_SET_LIMITED_INFORMATION, 0, thread);
+        if handle.is_null() {
+            return false;
+        }
+        let ok = SetThreadPriority(handle, priority) != 0;
+        CloseHandle(handle);
+        ok
+    }
+}
+
 /// Each thread of this process and its processor time (kernel and user),
 /// in µs.
 fn snapshot() -> Vec<(u32, u64)> {
@@ -225,5 +344,20 @@ mod tests {
         // A line before any snapshot only keeps it; the second may log.
         super::line();
         super::line();
+    }
+    #[test]
+    fn driver_compilers_are_found_by_name_module_or_pool() {
+        let t = |id: u32, name: &str, module: &str, start: usize| (id, name.to_owned(), module.to_owned(), start);
+        let threads = vec![
+            t(1, "D3D Background Thread 0", "", 0),
+            t(2, "", "nvgpucomp64.dll", 0x10),
+            t(3, "", "nvwgf2umx.dll", 0x20),
+            t(4, "", "nvwgf2umx.dll", 0x20),
+            t(5, "", "NVWGF2UMX.DLL", 0x20),
+            t(6, "", "nvwgf2umx.dll", 0x30),
+            t(7, "moonshine-pipelines-0", "", 0),
+            t(8, "", "ntdll.dll", 0x20),
+        ];
+        assert_eq!(super::compilers(&threads), vec![1, 2, 3, 4, 5]);
     }
 }

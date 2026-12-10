@@ -148,6 +148,8 @@
     "look.start.heap_early.label": "Early copies (test)",
     "look.start.invert_y.about": "Движение мыши вперёд опускает камеру вниз.",
     "look.start.invert_y.label": "Инверсия оси Y мыши",
+    "look.start.lower_driver_compiler.about": "The graphics driver's own shader compiler threads run below normal priority while you play, so they take less of the processor from the game. From VODKA. A test: takes effect within 5 seconds and is off again at the next start.",
+    "look.start.lower_driver_compiler.label": "Quieter driver shader compiler (test)",
     "look.start.mfg_unlocker.about": "Включает встроенный разблокировщик мультигенерации кадров (от 2x до 6x на RTX 40/50) и загружает внешнюю DLL из папки mfg\\, если она есть (RTX 30/20, нужны файлы NVIDIA Streamline в папке streamline).",
     "look.start.mfg_unlocker.label": "MFG Unlocker",
     "look.start.panel_color.about": "Цвет фона панелей производительности. Применяется сразу.",

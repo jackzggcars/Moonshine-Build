@@ -152,6 +152,8 @@
         "look.start.heap_early.label": "Early copies (test)",
         "look.start.invert_y.about": "Mover el ratón hacia delante mira hacia abajo.",
         "look.start.invert_y.label": "Invertir el eje Y del ratón",
+        "look.start.lower_driver_compiler.about": "The graphics driver's own shader compiler threads run below normal priority while you play, so they take less of the processor from the game. From VODKA. A test: takes effect within 5 seconds and is off again at the next start.",
+        "look.start.lower_driver_compiler.label": "Quieter driver shader compiler (test)",
         "look.start.mfg_unlocker.about": "Carga el desbloqueador de generación multifotograma (winmm.dll en la carpeta mfg), para tarjetas sin generación multifotograma de DLSS. Necesita los archivos de NVIDIA Streamline (sl.interposer.dll y sus plugins) en la carpeta streamline.",
         "look.start.mfg_unlocker.label": "MFG Unlocker",
         "look.start.panel_color.about": "El color del fondo de los paneles. Se aplica al momento.",

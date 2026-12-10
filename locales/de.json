@@ -154,6 +154,8 @@
         "look.start.heap_early.label": "Early copies (test)",
         "look.start.invert_y.about": "Maus nach vorn bewegen blickt nach unten.",
         "look.start.invert_y.label": "Maus-Y-Achse umkehren",
+        "look.start.lower_driver_compiler.about": "The graphics driver's own shader compiler threads run below normal priority while you play, so they take less of the processor from the game. From VODKA. A test: takes effect within 5 seconds and is off again at the next start.",
+        "look.start.lower_driver_compiler.label": "Quieter driver shader compiler (test)",
         "look.start.mfg_unlocker.about": "Lädt den Multi-Frame-Generation-Unlocker (winmm.dll im Ordner mfg), für Karten ohne DLSS-Multi-Frame-Generierung. Benötigt die Dateien von NVIDIA Streamline (sl.interposer.dll und ihre Plugins) im Ordner streamline.",
         "look.start.mfg_unlocker.label": "MFG Unlocker",
         "look.start.panel_color.about": "Die Farbe des Hintergrunds hinter den Anzeigen. Wird sofort angewendet.",

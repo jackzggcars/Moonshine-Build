@@ -49,7 +49,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 29] = [
+const RUNTIME_ONLY: [&str; 30] = [
     "MOONSHINE_PRELOAD",
     "MOONSHINE_KEEP_GRAPHICS_PIPELINES",
     "MOONSHINE_KEEP_DRAWN_PIPELINES",
@@ -79,6 +79,7 @@ const RUNTIME_ONLY: [&str; 29] = [
     "MOONSHINE_ASYNC_SUBMIT",
     "MOONSHINE_SHORT_SLEEP_US",
     "MOONSHINE_COPIES_ON_GRAPHICS",
+    "MOONSHINE_LOWER_DRIVER_COMPILER",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["MOONSHINE_PRELOAD_", "MOONSHINE_LOG_"];
