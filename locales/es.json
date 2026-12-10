@@ -132,6 +132,8 @@
         "look.start.controls.label": "Modo de entrada",
         "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
         "look.start.copies_on_graphics.label": "Uploads on the graphics queue (test)",
+        "look.start.defer_lists.about": "Being tested, from VODKA: the game's drawing commands are only written down as it makes them, and turned into GPU work by Moonshine threads running beside the game's own, so the game's threads spend less time inside Moonshine. Auto tries both ways while you play and keeps the faster one. Applies at the next start.",
+        "look.start.defer_lists.label": "Multi-threaded command lists (test)",
         "look.start.display_mode.about": "Ventana o pantalla completa sin bordes, al momento y en cada inicio. Alt+Intro también lo cambia mientras juegas.",
         "look.start.display_mode.label": "Modo de ventana",
         "look.start.ds_haptics.about": "Envía la submezcla PadHaptics del juego a los actuadores USB del DualSense (canales 3–4; el altavoz permanece en silencio). Se aplica al instante.",

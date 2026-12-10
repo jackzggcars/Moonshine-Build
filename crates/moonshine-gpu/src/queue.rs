@@ -879,6 +879,15 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
         moonshine_tracy::title_thread_name("title: submits");
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
+        // Lists whose calls are written down: the lists of ours made from them
+        // (their translation waited for here).
+        let made;
+        let lists = if crate::list::thin_on() {
+            made = crate::list::thin_submitted(lists);
+            &made[..]
+        } else {
+            lists
+        };
         #[cfg(feature = "diagnostics")]
         crate::passes::submitted(
             this as usize,

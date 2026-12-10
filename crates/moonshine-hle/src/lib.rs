@@ -73,6 +73,7 @@ pub use moonshine_gpu::pager;
 pub use moonshine_gpu::pieces;
 pub use moonshine_gpu::streamed;
 pub use moonshine_gpu::tablefill;
+pub use moonshine_gpu::list::thin_drain;
 pub use moonshine_gpu::texevents;
 pub use moonshine_gpu::wcheap;
 

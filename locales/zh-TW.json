@@ -133,6 +133,8 @@
         "look.start.controls.label": "輸入模式",
         "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
         "look.start.copies_on_graphics.label": "Uploads on the graphics queue (test)",
+        "look.start.defer_lists.about": "Being tested, from VODKA: the game's drawing commands are only written down as it makes them, and turned into GPU work by Moonshine threads running beside the game's own, so the game's threads spend less time inside Moonshine. Auto tries both ways while you play and keeps the faster one. Applies at the next start.",
+        "look.start.defer_lists.label": "Multi-threaded command lists (test)",
         "look.start.display_mode.about": "視窗或無邊框全螢幕，立即生效且每次啟動時生效。遊戲中也可用 Alt+Enter 切換。",
         "look.start.display_mode.label": "視窗模式",
         "look.start.ds_haptics.about": "將遊戲的 PadHaptics 子混音輸出至 DualSense USB 致動器（3–4 聲道；內建揚聲器保持靜音）。已掛鉤時即時生效。",
