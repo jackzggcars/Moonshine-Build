@@ -14996,6 +14996,7 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
         let busy = card_clock_line(frames, ms);
+        crate::autores::second(frames / elapsed.as_secs_f64().max(1e-3), busy, draws);
         self.headline.add(
             elapsed.as_secs_f64(),
             frames,

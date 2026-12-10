@@ -191,6 +191,26 @@ pub(crate) fn why_missing(upscaler: u32) -> Option<&'static str> {
 /// reset.
 pub fn ask_scale(scale: f64) {
     ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+    CHOSEN_SCALE.store((scale as f32).to_bits(), Relaxed);
+}
+
+/// The render size chosen in the settings ([`ask_scale`]): the most the
+/// automatic resolution (`crate::autores`) asks for.
+static CHOSEN_SCALE: AtomicU32 = AtomicU32::new(0x3F00_0000);
+
+pub(crate) fn chosen_scale() -> f64 {
+    f64::from(f32::from_bits(CHOSEN_SCALE.load(Relaxed)))
+}
+
+/// Asks for a render size for the automatic resolution (`crate::autores`),
+/// leaving the chosen one ([`chosen_scale`]) as it is.
+pub(crate) fn ask_scale_auto(scale: f64) {
+    ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
+}
+
+/// Whether DLSS, FSR or DittoSR upscales in this run, as asked now.
+pub(crate) fn upscaling() -> bool {
+    live() && asked_upscaler() != OWN
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and

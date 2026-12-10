@@ -79,6 +79,11 @@ pub(crate) extern "system" fn schedule(
     S_OK
 }
 
+/// The frame interval the title asked for, if it has asked ([`set_interval`]).
+pub(crate) fn interval() -> Option<Duration> {
+    clock().as_ref().map(|c| c.interval)
+}
+
 /// Frames begun so far (frame waits that ended).
 pub fn current() -> u64 {
     FRAME.load(Ordering::Relaxed)
