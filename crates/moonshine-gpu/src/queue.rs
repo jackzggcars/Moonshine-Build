@@ -285,11 +285,74 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// (`crate::list::detach_parts`): the waits of a part, then its host
 /// lists. [`release_held`] runs the queue's line as far as the values are
 /// there, now and whenever a submission has run.
+/// `MOONSHINE_ASYNC_SUBMIT`: on unless `0`, `off`, `false` or `no`, and
+/// only with submissions sent ahead (`crate::host::late`). The title's
+/// submissions are given to their queue as held parts ([`Held::Run`]) and
+/// prepared and sent by a thread of ours ([`submit_worker`]) in the order
+/// given, behind the queue's waits and ahead of its signals, as a queue
+/// that waits for a fence holds them already. The title's
+/// `ExecuteCommandLists` returns at once, so its thread records on while
+/// the last submission is prepared (up to 13 ms of a frame in the city).
+/// Its fences are reached as before: a signal after a held submission is
+/// held behind it, and set when the card has run it. The console's card
+/// reads memory when it runs a list, not at the submission, so what a
+/// submission reads may be taken from title memory any time before its
+/// fence is reached, as it is here.
+pub(crate) fn async_submit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let off = std::env::var("MOONSHINE_ASYNC_SUBMIT")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+        let on = !off && crate::host::late();
+        tracing::info!(
+            on,
+            "queues: the title's submissions are prepared and sent by a thread of ours, the title's call returning at once \
+             (MOONSHINE_ASYNC_SUBMIT=0: off)"
+        );
+        on
+    })
+}
+
+/// Work for [`submit_worker`]: set when a queue was given a submission.
+static SUBMIT_WORK: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+static SUBMIT_WORK_CV: std::sync::Condvar = std::sync::Condvar::new();
+
+/// Tells [`submit_worker`] that a queue holds a submission (started once).
+fn wake_submit_worker() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        if let Err(e) = std::thread::Builder::new().name("moonshine-submit".into()).spawn(submit_worker) {
+            tracing::warn!(error = %e, "queues: no thread to send the title's submissions; they go at its next present");
+        }
+    });
+    *lock(&SUBMIT_WORK) = true;
+    SUBMIT_WORK_CV.notify_one();
+}
+
+/// Sends what the queues hold as far as their fences allow, each time a
+/// queue is given a submission ([`async_submit`]).
+fn submit_worker() {
+    moonshine_tracy::title_thread_name("moonshine: submits");
+    loop {
+        {
+            let mut work = lock(&SUBMIT_WORK);
+            while !*work {
+                work = SUBMIT_WORK_CV.wait(work).unwrap_or_else(|e| e.into_inner());
+            }
+            *work = false;
+        }
+        release_held(false, Releaser::Helper);
+    }
+}
+
 fn submit_cut(this: This, lists: &[This]) {
     let Some(host) = crate::host::host() else {
         return;
     };
-    let first = if lock(&queue(this).held).is_empty() {
+    let asynchronous = async_submit();
+    let first = if asynchronous {
+        0
+    } else if lock(&queue(this).held).is_empty() {
         lists
             .iter()
             .position(|&l| crate::list::cut_list(l))
@@ -364,6 +427,11 @@ fn submit_cut(this: This, lists: &[This]) {
         if !waiting.contains(&(this as usize)) {
             waiting.push(this as usize);
         }
+    }
+    if asynchronous {
+        // Prepared and sent by our thread ([`submit_worker`]).
+        wake_submit_worker();
+        return;
     }
     // What ran may be what another queue waits for, and what was just
     // given to the queue may be free to run already.
@@ -1336,6 +1404,10 @@ fn blinks(frame: u64, resource: This, shown: Option<bool>) {
 /// warning on every exit. The submissions sent to the card are settled so
 /// the queue is idle, as a suspended one is; arguments are not read.
 extern "system" fn suspend(_: This) -> HRESULT {
+    // Submissions our thread has not sent yet ([`async_submit`]) go first.
+    if async_submit() {
+        release_held_at_present(true);
+    }
     crate::host::settle_for_suspend();
     S_OK
 }
