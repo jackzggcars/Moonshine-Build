@@ -342,9 +342,69 @@ fn current_thread() -> *mut c_void {
 }
 
 /// Binds the calling thread, one that runs title code, where the title's
-/// threads run (the module's text). Called first by such a thread.
+/// threads run (the module's text), and sets the console's floating-point
+/// mode ([`console_float_mode`]). Called first by such a thread.
 pub fn title_thread() {
+    console_float_mode();
     bind(current_thread(), Side::Title);
+}
+
+/// MXCSR's flush-to-zero (results) and denormals-are-zero (inputs) bits.
+#[cfg(target_arch = "x86_64")]
+const FTZ_DAZ: u32 = 0x8000 | 0x0040;
+
+/// Whether title threads get [`FTZ_DAZ`]: on unless `MOONSHINE_DENORMALS=keep`.
+fn flush_denormals() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let keep = keep_denormals(std::env::var("MOONSHINE_DENORMALS").ok().as_deref());
+        tracing::info!(
+            flush = !keep,
+            "title threads: denormal floats flushed to zero as on the console (MOONSHINE_DENORMALS=keep turns it off)"
+        );
+        !keep
+    })
+}
+
+fn keep_denormals(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("keep"))
+}
+
+/// The console runs its title with denormal floats flushed to zero; a PC
+/// thread does not, and arithmetic on denormals (the title's mixer, the
+/// audio decoder, physics near rest) is many times slower there. From
+/// VODKA by skuza (GPL-3.0).
+pub(crate) fn console_float_mode() {
+    if !flush_denormals() {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut csr = 0u32;
+        // SAFETY: reads and writes this thread's SSE control word; only the
+        // two denormal bits change.
+        unsafe {
+            std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut csr, options(nostack));
+            csr |= FTZ_DAZ;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &raw const csr, options(nostack));
+        }
+    }
+}
+
+/// A title thread's start routine and its parameter, for [`title_start`].
+struct Start {
+    start: extern "system" fn(*mut c_void) -> u32,
+    parameter: *mut c_void,
+}
+
+/// Where a title image's new thread starts: the console's floating point
+/// mode first, then the title's own start routine.
+extern "system" fn title_start(start: *mut c_void) -> u32 {
+    // SAFETY: made by `CreateThread` below with `Box::into_raw`, for this
+    // thread alone.
+    let Start { start, parameter } = *unsafe { Box::from_raw(start.cast::<Start>()) };
+    console_float_mode();
+    start(parameter)
 }
 
 /// [`title_thread`] for a thread of the layer's that does a frame's work
@@ -387,16 +447,28 @@ pub extern "system" fn CreateThread(
     id: *mut u32,
 ) -> *mut c_void {
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
-    if bound_to().is_none() {
-        return create(attributes, stack, start, parameter, flags, id);
-    }
-    let thread = create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id);
+    // The console's floating-point mode before the title's routine runs.
+    let (start, parameter, wrapped) = if !start.is_null() && flush_denormals() {
+        // SAFETY: the title passes a thread start routine with this signature.
+        let routine = unsafe { std::mem::transmute::<*const c_void, extern "system" fn(*mut c_void) -> u32>(start) };
+        let wrapped = Box::into_raw(Box::new(Start { start: routine, parameter }));
+        (title_start as *const c_void, wrapped.cast::<c_void>(), Some(wrapped))
+    } else {
+        (start, parameter, None)
+    };
+    let bind_before_start = bound_to().is_some();
+    let host_flags = if bind_before_start { flags | CREATE_SUSPENDED } else { flags };
+    let thread = create(attributes, stack, start, parameter, host_flags, id);
     if thread.is_null() {
-        return thread;
-    }
-    bind(thread, Side::Title);
-    if flags & CREATE_SUSPENDED == 0 {
-        host!("kernel32.dll", "ResumeThread": extern "system" fn(*mut c_void) -> u32)(thread);
+        if let Some(wrapped) = wrapped {
+            // SAFETY: Windows did not create a thread to take ownership.
+            drop(unsafe { Box::from_raw(wrapped) });
+        }
+    } else if bind_before_start {
+        bind(thread, Side::Title);
+        if flags & CREATE_SUSPENDED == 0 {
+            host!("kernel32.dll", "ResumeThread": extern "system" fn(*mut c_void) -> u32)(thread);
+        }
     }
     thread
 }
@@ -533,6 +605,45 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
+/// The highest priority a title thread may set (`MOONSHINE_TITLE_PRIORITY_MAX`,
+/// a priority number or `off`): by default `1` (above normal) on processors
+/// of 12 logical processors or fewer, none on larger ones. The console's
+/// worker threads ask for highest and above; on six cores they then starve
+/// the layer's submitting and translating threads. Time critical (15, the
+/// title's audio mixer) is always kept. From VODKA by skuza (GPL-3.0).
+fn title_priority_max() -> Option<i32> {
+    static MAX: OnceLock<Option<i32>> = OnceLock::new();
+    *MAX.get_or_init(|| {
+        let logical = std::thread::available_parallelism().map_or(8, |n| n.get());
+        let max = priority_max_of(std::env::var("MOONSHINE_TITLE_PRIORITY_MAX").ok().as_deref(), logical);
+        tracing::info!(?max, logical, "title threads: highest priority they may set (MOONSHINE_TITLE_PRIORITY_MAX; time critical is kept)");
+        max
+    })
+}
+
+fn priority_max_of(value: Option<&str>, logical: usize) -> Option<i32> {
+    match value.map(str::trim) {
+        Some(v) if v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("none") => None,
+        Some(v) if v.parse::<i32>().is_ok() => v.parse::<i32>().ok().map(|p| p.clamp(-2, 15)),
+        _ => (logical <= 12).then_some(1),
+    }
+}
+
+/// A title priority as set ([`title_priority_max`]).
+fn clamp_priority(priority: i32, max: Option<i32>) -> i32 {
+    const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
+    match max {
+        Some(max) if priority < THREAD_PRIORITY_TIME_CRITICAL && priority > max => max,
+        _ => priority,
+    }
+}
+
+/// A title thread's priority, kept at or under [`title_priority_max`].
+pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
+    let clamped = clamp_priority(priority, title_priority_max());
+    host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32)(thread, clamped)
+}
+
 /// Keeps Windows' wake boosts on when the title turns them off: a thread
 /// woken from a wait (the render and streaming threads, many times a
 /// frame) then runs sooner (from VODKA, GPL-3.0).
@@ -558,6 +669,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(SetThreadAffinityMask),
             hle_export!(CreateThread),
             hle_export!(SetProcessPriorityBoost),
+            hle_export!(SetThreadPriority),
         ],
     }
 }
@@ -566,6 +678,26 @@ pub(crate) fn module() -> HleModule {
 mod tests {
     use super::{CONSOLE_PROCESSORS, Mode, largest_cache_mask, parse_mode};
     use std::ffi::OsStr;
+
+    #[test]
+    fn title_priority_is_capped_on_six_cores_and_time_critical_kept() {
+        use super::{clamp_priority, priority_max_of};
+        assert_eq!(priority_max_of(None, 12), Some(1));
+        assert_eq!(priority_max_of(None, 16), None);
+        assert_eq!(priority_max_of(Some("off"), 12), None);
+        assert_eq!(priority_max_of(Some(" 2 "), 16), Some(2));
+        assert_eq!(clamp_priority(2, Some(1)), 1);
+        assert_eq!(clamp_priority(15, Some(1)), 15);
+        assert_eq!(clamp_priority(-1, Some(1)), -1);
+        assert_eq!(clamp_priority(2, None), 2);
+    }
+
+    #[test]
+    fn denormals_are_flushed_unless_kept() {
+        assert!(!super::keep_denormals(None));
+        assert!(super::keep_denormals(Some(" KEEP ")));
+        assert!(!super::keep_denormals(Some("1")));
+    }
 
     #[test]
     fn cores_mode_reads_each_word_whatever_its_case() {

@@ -144,7 +144,7 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "coalesce_sends",
         store: Store::Menu,
-        values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
+        values: &[("on", "menu.choice.on"), ("off", "menu.choice.off")],
         first: Some("MOONSHINE_COALESCE_SENDS"),
     },
     Start {
@@ -372,7 +372,7 @@ pub(super) fn current(s: &State, i: usize) -> usize {
         return usize::from(moonshine_gpu::copies_on_graphics());
     }
     if o.key == "coalesce_sends" {
-        return usize::from(moonshine_gpu::coalesce_sends());
+        return usize::from(!moonshine_gpu::coalesce_sends());
     }
     if o.key == "lower_driver_compiler" {
         return usize::from(moonshine_gpu::threadcpu::lower_driver_compiler_on());

@@ -587,13 +587,13 @@ pub fn set_copies_on_graphics(on: bool) {
 /// sent before anything else of ours goes to the graphics queue, and before
 /// a send is marked done where others may count on it being on the queue.
 /// Each call costs the driver time on the submitting thread. From VODKA by
-/// skuza (GPL-3.0), where it is on by default. Off by default here; on for
-/// `1`/`on`/`true`/`yes`; switched in the menu ([`set_coalesce_sends`]).
+/// skuza (GPL-3.0), where it is on by default, as here: off for
+/// `0`/`off`/`false`/`no`; switched in the menu ([`set_coalesce_sends`]).
 pub fn coalesce_sends() -> bool {
     match COALESCE_SENDS.load(Ordering::Relaxed) {
         0 => {
-            let on = std::env::var("MOONSHINE_COALESCE_SENDS")
-                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
+            let on = !std::env::var("MOONSHINE_COALESCE_SENDS")
+                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
             tracing::info!(on, "graphics queue: the layer's lists ahead of a submission sent together (MOONSHINE_COALESCE_SENDS)");
             let _ = COALESCE_SENDS.compare_exchange(0, if on { 2 } else { 1 }, Ordering::Relaxed, Ordering::Relaxed);
             COALESCE_SENDS.load(Ordering::Relaxed) == 2
@@ -2609,6 +2609,19 @@ pub fn on_frame_thread(start: fn()) {
 pub(crate) fn frame_thread() {
     if let Some(start) = ON_FRAME_THREAD.get() {
         start();
+    }
+}
+
+/// Runs the calling thread of ours (the submitting relay, the lander that
+/// resets landed lists) above normal priority, so the title's many worker
+/// threads and the translators do not hold a frame's submission or the
+/// lists it waits for behind them on a six-core processor. From VODKA by
+/// skuza (GPL-3.0), which measured MMCSS there worse than this.
+fn above_normal() {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+    // SAFETY: the current thread's pseudo-handle.
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     }
 }
 
@@ -7384,6 +7397,7 @@ static LAND_STATS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomi
 /// process ends it.
 fn lander() {
     frame_thread();
+    above_normal();
     loop {
         let landed = {
             let mut line = line();
@@ -7494,6 +7508,7 @@ struct RelayFetch {
 /// [`late_helper`].
 fn relay_worker() {
     frame_thread();
+    above_normal();
     let Some(host) = host() else {
         return;
     };
