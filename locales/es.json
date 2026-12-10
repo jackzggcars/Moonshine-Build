@@ -172,6 +172,8 @@
         "look.start.ray_tracing.label": "Ray tracing",
         "look.start.sensitivity.about": "Cuánto gira la cámara al mover el ratón (1 es el valor por defecto).",
         "look.start.sensitivity.label": "Sensibilidad del ratón",
+        "look.start.short_sleep.about": "The game's short polling waits (Sleep 1-2 ms) wake after 0.25 ms on a precise timer, so it notices sooner that the GPU work it waits for is done. Takes effect at once.",
+        "look.start.short_sleep.label": "Faster game waits",
         "look.start.stream_budget.about": "Memoria en la que el juego carga texturas y geometría, en lugar de la de la consola: bájala en tarjetas con menos memoria.",
         "look.start.stream_budget.label": "Presupuesto de streaming",
         "look.start.stretch.about": "Llena toda la ventana con la imagen en lugar de mantener su proporción con bandas.",

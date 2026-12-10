@@ -33,10 +33,105 @@ extern "system" fn sleep_from(ms: u32, caller: usize) {
     let place = runtime::main_image()
         .and_then(|base| caller.checked_sub(base))
         .unwrap_or(0);
+    let short = short_sleep_us();
+    if short > 0 && (1..=SHORT_SLEEP_MAX_MS).contains(&ms) {
+        // A poll's short sleep: woken after `short` microseconds instead of
+        // the timer's next tick (about 2.8 ms for a Sleep(2)), so the title
+        // sees sooner that what it polls for is there.
+        moonshine_gpu::framewaits::title_sleep(place, ms, || precise_sleep(short));
+        return;
+    }
     // SAFETY: plain wait.
     moonshine_gpu::framewaits::title_sleep(place, ms, || unsafe {
         windows_sys::Win32::System::Threading::Sleep(ms)
     });
+}
+
+/// The longest `Sleep` taken as a poll's short sleep ([`short_sleep_us`]).
+const SHORT_SLEEP_MAX_MS: u32 = 2;
+
+/// `MOONSHINE_SHORT_SLEEP_US`: the title's `Sleep(1)` and `Sleep(2)` (its
+/// polling loops: where its render thread waits after a submission and
+/// where a pool of its has run out) sleep this many microseconds on a
+/// high-resolution timer instead, so a loop finds what it waits for up to
+/// two milliseconds sooner. `0`: off, the title's own lengths. Default 250.
+/// Switched in the menu ([`set_short_sleep`]).
+fn short_sleep_us() -> u32 {
+    let now = SHORT_SLEEP_US.load(std::sync::atomic::Ordering::Relaxed);
+    if now != u32::MAX {
+        return now;
+    }
+    let read = std::env::var("MOONSHINE_SHORT_SLEEP_US")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(250)
+        .min(2000);
+    tracing::info!(us = read, "the title's Sleep(1) and Sleep(2) polls wake after this many microseconds (MOONSHINE_SHORT_SLEEP_US=0: the title's own)");
+    let _ = SHORT_SLEEP_US.compare_exchange(
+        u32::MAX,
+        read,
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    SHORT_SLEEP_US.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// [`short_sleep_us`] once read or switched (`u32::MAX`: not read yet).
+static SHORT_SLEEP_US: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// Short polls switched while the title runs (the menu): on at 250 µs, or off.
+pub fn set_short_sleep(on: bool) {
+    SHORT_SLEEP_US.store(if on { 250 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+    tracing::info!(on, "the title's short polls switched in the menu");
+}
+
+/// Whether short polls are on now (the menu shows it).
+pub fn short_sleep_on() -> bool {
+    short_sleep_us() > 0
+}
+
+/// Sleeps `us` microseconds on this thread's high-resolution waitable
+/// timer (made once per thread); where there is none, `Sleep(1)`.
+fn precise_sleep(us: u32) {
+    use windows_sys::Win32::System::Threading::{
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE, SetWaitableTimer, TIMER_ALL_ACCESS,
+        WaitForSingleObject,
+    };
+    /// This thread's timer, closed when the thread ends.
+    struct Timer(HANDLE);
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: our own handle, closed once.
+                unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+            }
+        }
+    }
+    thread_local! {
+        static TIMER: Timer = Timer(
+            // SAFETY: a new unnamed timer of this thread's own.
+            unsafe {
+                CreateWaitableTimerExW(
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS,
+                )
+            },
+        );
+    }
+    let timer = TIMER.with(|t| t.0);
+    // Due time: relative, in 100 ns units.
+    let due: i64 = -(i64::from(us) * 10);
+    // SAFETY: our timer; no completion routine.
+    let set = !timer.is_null() && unsafe { SetWaitableTimer(timer, &due, 0, None, std::ptr::null(), 0) } != 0;
+    if set {
+        // SAFETY: our timer, set just now.
+        unsafe { WaitForSingleObject(timer, INFINITE) };
+    } else {
+        // SAFETY: plain wait.
+        unsafe { windows_sys::Win32::System::Threading::Sleep(1) };
+    }
 }
 
 /// Maximum spin window accepted from the environment. Longer windows

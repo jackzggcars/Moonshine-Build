@@ -142,6 +142,12 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("MOONSHINE_HEAP_EARLY_KB"),
     },
     Start {
+        key: "short_sleep",
+        store: Store::Menu,
+        values: &[("on", "menu.choice.on"), ("off", "menu.choice.off")],
+        first: Some("MOONSHINE_SHORT_SLEEP_US"),
+    },
+    Start {
         key: "auto_resolution",
         store: Store::Menu,
         values: &[("on", "menu.choice.on"), ("off", "menu.choice.off")],
@@ -419,6 +425,12 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
             name(o.values[to].1),
             if now { "" } else { " at the next start" }
         );
+        return;
+    }
+    if o.key == "short_sleep" {
+        // At once, and kept.
+        crate::modules::waits::set_short_sleep(value == "on");
+        println!("settings       menu: short_sleep -> {}", name(o.values[to].1));
         return;
     }
     if o.key == "auto_resolution" {

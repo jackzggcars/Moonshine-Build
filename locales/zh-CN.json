@@ -174,6 +174,8 @@
         "look.start.ray_tracing.label": "Ray tracing",
         "look.start.sensitivity.about": "鼠标移动时镜头转动的幅度（默认 1）。",
         "look.start.sensitivity.label": "鼠标灵敏度",
+        "look.start.short_sleep.about": "The game's short polling waits (Sleep 1-2 ms) wake after 0.25 ms on a precise timer, so it notices sooner that the GPU work it waits for is done. Takes effect at once.",
+        "look.start.short_sleep.label": "Faster game waits",
         "look.start.stream_budget.about": "游戏流式加载纹理和几何体所用的内存（替代主机的）：显存较小的显卡可调低。",
         "look.start.stream_budget.label": "流式加载预算",
         "look.start.stretch.about": "用画面填满整个窗口，而不是加黑边保持比例。",
