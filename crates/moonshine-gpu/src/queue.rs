@@ -2168,7 +2168,7 @@ mod play_tests {
             (_, ms) = play_step(ms, 5000.0, 1.0, false);
         }
         assert_eq!(ms, 0);
-        let mut playing = false;
+        let mut playing;
         for second in 1..=10 {
             (playing, ms) = play_step(ms, 5000.0, 1.0, true);
             assert_eq!(playing, second == 10, "second {second}");
