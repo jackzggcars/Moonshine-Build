@@ -7,7 +7,10 @@ version of [VIctory](https://github.com/Marvisak/VIctory)), a compatibility laye
 Xbox Series title natively on Windows from files the user supplies. Moonshine Build is tuned for
 a steady, locked 30 fps on mid-range PCs (8 GB GPU, 16 GB RAM, 6-core CPU) with the Series S
 profile: precise frame pacing, fewer background compile threads during play, and upscaler files
-found in its own folder so launchers that build from source get DLSS.
+found in its own folder so launchers that build from source get DLSS. Some changes are ported
+from [VODKA](https://git.gtahub.st/skuza/vodka) by skuza (GPL-3.0): the streaming pager with
+refusal backoff, threaded texture detiling, AVX2 code generation and the power-throttling
+and wake-boost opt-outs.
 
 A build shows `Moonshine Build vX.Y.Z` after the game's title in the window's title bar (a build
 you compile yourself shows `Moonshine Build dev`). The program is `moonshine.exe`; its settings

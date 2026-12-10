@@ -3,3 +3,9 @@
 # layer asks for none, and on Windows their set-up loads every module's
 # symbols through DbgHelp and changes `_NT_SYMBOL_PATH`.
 TRACY_CLIENT_SYS_CXXFLAGS = "-DTRACY_NO_CALLSTACK"
+
+# Code for x86-64-v3 (AVX2, Haswell and Zen 1 or newer), as VODKA's release
+# builds use: the layer already needs a Shader Model 6.6 card, which no
+# older CPU is paired with in practice.
+[build]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
