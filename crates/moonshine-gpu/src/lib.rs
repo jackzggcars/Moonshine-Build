@@ -139,6 +139,7 @@ mod vmcalls;
 mod watch;
 pub mod wcheap;
 pub mod wcdemand;
+pub mod threadcpu;
 #[cfg(feature = "diagnostics")]
 mod writers;
 
