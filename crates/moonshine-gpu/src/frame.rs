@@ -11,7 +11,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -34,6 +34,47 @@ struct Clock {
 
 static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
 static FRAME: AtomicU64 = AtomicU64::new(0);
+
+/// When the last frame began, for even pacing ([`even_pacing`]).
+static LAST_BEGIN: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// [`even_pacing`]: not read yet, off, on.
+static EVEN: AtomicU8 = AtomicU8::new(0);
+
+/// `MOONSHINE_EVEN_PACING=1` (or the F10 row Even frame pacing): a frame
+/// begins one interval after the last one began, or at once if it is late,
+/// but never sooner to catch up (see [`wait`]). On the grid a late frame is
+/// followed by one begun at once: in heavy scenes frames went 60 ms then
+/// 9 ms, which looks like a stutter though the average is kept. Off unless
+/// set. Ported from LarpCity (GPL-3.0), after Zelbrad/VIda-LARP 6426a77.
+fn even_pacing() -> bool {
+    match EVEN.load(Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => {
+            let on = even_pacing_asked(std::env::var("MOONSHINE_EVEN_PACING").ok().as_deref());
+            tracing::info!(on, "frame pacing: even, a frame begins at least one interval after the last, never sooner to catch up (MOONSHINE_EVEN_PACING=1)");
+            let _ = EVEN.compare_exchange(0, 1 + u8::from(on), Ordering::Relaxed, Ordering::Relaxed);
+            EVEN.load(Ordering::Relaxed) == 2
+        }
+    }
+}
+
+fn even_pacing_asked(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+/// Even pacing switched while the title runs (the menu).
+pub fn set_even_pacing(on: bool) {
+    EVEN.store(1 + u8::from(on), Ordering::Relaxed);
+    *LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    tracing::info!(on, "frame pacing: even, switched in the menu");
+}
+
+/// Whether even pacing is on now (the menu shows it).
+pub fn even_pacing_on() -> bool {
+    even_pacing()
+}
 
 fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -147,7 +188,13 @@ pub(crate) extern "system" fn wait(
     // tick that passed: sleeping on to the next one cost 17 ms of every
     // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
     // time-out shorter than a tick) answer as before.
-    if limit >= wait && tick > last(kind).load(Ordering::Relaxed) + 1 {
+    let even = origin && limit >= interval && even_pacing();
+    if even {
+        // A frame begins one interval after the last one began, or at once
+        // if it is late, but never sooner ([`even_pacing`]).
+        let begun = *LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
+        wait = begun.map_or(Duration::ZERO, |b| (b + interval).saturating_duration_since(Instant::now()));
+    } else if limit >= wait && tick > last(kind).load(Ordering::Relaxed) + 1 {
         tick -= 1;
         wait = Duration::ZERO;
     }
@@ -159,6 +206,13 @@ pub(crate) extern "system" fn wait(
         // The tick paces every frame: it is slept to closely ([`sleep_until`]).
         sleep_until(Instant::now() + wait);
         last(kind).fetch_max(tick, Ordering::Relaxed);
+        if even {
+            // Kept on the even schedule when on time (the sleep's few
+            // microseconds over do not add up), moved to now when late.
+            let now = Instant::now();
+            let mut begun = LAST_BEGIN.lock().unwrap_or_else(|e| e.into_inner());
+            *begun = Some(even_begin(*begun, interval, now));
+        }
         S_OK
     };
     #[cfg(feature = "diagnostics")]
@@ -193,6 +247,13 @@ pub(crate) extern "system" fn wait(
         "frame wait: returned"
     );
     hr
+}
+
+/// When a frame begun at `now` counts as begun for even pacing: on the
+/// schedule (`last` plus `interval`) when within 2 ms of it, else now.
+fn even_begin(last: Option<Instant>, interval: Duration, now: Instant) -> Instant {
+    let target = last.map_or(now, |b| b + interval);
+    if now.saturating_duration_since(target) < Duration::from_millis(2) { target } else { now }
 }
 
 /// What of a wait for a tick is not left to the system's timer: the last
@@ -320,6 +381,27 @@ mod tests {
             }
             assert!(best < Duration::from_millis(1), "{ms} ms: {best:?} late at best");
         }
+    }
+
+    #[test]
+    fn even_pacing_is_off_unless_asked() {
+        assert!(!even_pacing_asked(None));
+        assert!(!even_pacing_asked(Some("0")));
+        assert!(!even_pacing_asked(Some("")));
+        assert!(even_pacing_asked(Some("1")));
+        assert!(even_pacing_asked(Some(" on ")));
+    }
+
+    #[test]
+    fn an_even_begin_keeps_the_schedule_unless_late() {
+        let t0 = Instant::now();
+        let i = Duration::from_millis(33);
+        assert_eq!(even_begin(None, i, t0), t0);
+        // A little over: the schedule, so the overs do not add up.
+        assert_eq!(even_begin(Some(t0), i, t0 + Duration::from_millis(34)), t0 + i);
+        // Late: from now; the next frame gets a whole interval.
+        let late = t0 + Duration::from_millis(60);
+        assert_eq!(even_begin(Some(t0), i, late), late);
     }
 
     #[test]

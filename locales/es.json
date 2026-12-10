@@ -145,6 +145,8 @@
         "look.start.ds_trigger_strength.label": "Intensidad de gatillos DualSense",
         "look.start.ds_triggers.about": "Envía al DualSense los efectos y la vibración de gatillos del juego.",
         "look.start.ds_triggers.label": "Gatillos adaptativos del DualSense",
+        "look.start.even_pacing.about": "Starts each frame a full frame after the last one instead of rushing the next frame out right after a slow one. Smoother in heavy scenes (no fast-slow-fast stutter), but the frame rate can be a little lower there. Takes effect at once.",
+        "look.start.even_pacing.label": "Even frame pacing",
         "look.start.fg_backend.about": "Quién presenta y reparte los fotogramas generados por DLSS: el reparto propio de moonshine o NVIDIA Streamline (tiempos de fotograma más estables). Streamline necesita sus DLL (sl.interposer.dll y sus complementos) en una carpeta streamline junto a moonshine.exe o donde diga MOONSHINE_STREAMLINE_DIR. Se aplica en el próximo inicio.",
         "look.start.fg_backend.label": "Reparto de la generación de fotogramas",
         "look.start.fixed": "Fijado por el entorno o la línea de órdenes: aquí no se cambia.",

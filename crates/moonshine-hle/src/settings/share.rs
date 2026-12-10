@@ -360,7 +360,7 @@ fn start_needs_restart(key: &str) -> bool {
 fn start_needs_restart_with_haptics(key: &str, haptics_live: bool) -> bool {
     !matches!(
         key,
-        "display_mode" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain" | "async_submit" | "heap_early" | "auto_resolution" | "short_sleep" | "copies_on_graphics" | "coalesce_sends" | "lower_driver_compiler"
+        "display_mode" | "ds_trigger_strength" | "ds_lightbar" | "haptics_gain" | "async_submit" | "heap_early" | "auto_resolution" | "short_sleep" | "even_pacing" | "copies_on_graphics" | "coalesce_sends" | "lower_driver_compiler"
     )
         && !key.starts_with("panel_")
         && !(key == "ds_haptics" && haptics_live)

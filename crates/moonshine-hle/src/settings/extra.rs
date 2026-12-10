@@ -160,6 +160,12 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("MOONSHINE_HEAP_EARLY_KB"),
     },
     Start {
+        key: "even_pacing",
+        store: Store::Menu,
+        values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
+        first: Some("MOONSHINE_EVEN_PACING"),
+    },
+    Start {
         key: "short_sleep",
         store: Store::Menu,
         values: &[("on", "menu.choice.on"), ("off", "menu.choice.off")],
@@ -356,6 +362,9 @@ pub(super) fn current(s: &State, i: usize) -> usize {
     if o.key == "async_submit" {
         return moonshine_gpu::queue::async_submit_mode();
     }
+    if o.key == "even_pacing" {
+        return usize::from(moonshine_gpu::frame::even_pacing_on());
+    }
     if o.key == "heap_early" {
         return usize::from(moonshine_gpu::heapfeed::early_on());
     }
@@ -477,6 +486,10 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
             if now { "" } else { " at the next start" }
         );
         return;
+    }
+    if o.key == "even_pacing" {
+        // At once, and kept (below).
+        moonshine_gpu::frame::set_even_pacing(value == "on");
     }
     if o.key == "short_sleep" {
         // At once, and kept.

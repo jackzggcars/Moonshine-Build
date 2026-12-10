@@ -146,6 +146,8 @@
         "look.start.ds_trigger_strength.label": "DualSense 扳機強度",
         "look.start.ds_triggers.about": "將遊戲的扳機效果與扳機震動傳送到 DualSense。",
         "look.start.ds_triggers.label": "DualSense 自適應扳機",
+        "look.start.even_pacing.about": "Starts each frame a full frame after the last one instead of rushing the next frame out right after a slow one. Smoother in heavy scenes (no fast-slow-fast stutter), but the frame rate can be a little lower there. Takes effect at once.",
+        "look.start.even_pacing.label": "Even frame pacing",
         "look.start.fg_backend.about": "由誰呈現並控制 DLSS 生成影格的節奏：moonshine 自帶的節奏控制，或 NVIDIA Streamline（影格時間更穩定）。Streamline 需要其 DLL（sl.interposer.dll 及其外掛）位於 moonshine.exe 旁的 streamline 資料夾，或 MOONSHINE_STREAMLINE_DIR 指向的位置。下次啟動時生效。",
         "look.start.fg_backend.label": "影格生成節奏",
         "look.start.fixed": "已由環境變數或命令列固定：此處不變更。",

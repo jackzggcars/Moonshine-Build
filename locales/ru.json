@@ -141,6 +141,8 @@
     "look.start.ds_trigger_strength.label": "Сила курков DualSense",
     "look.start.ds_triggers.about": "Передаёт эффекты и вибрацию курков игры на геймпад DualSense.",
     "look.start.ds_triggers.label": "Адаптивные курки DualSense",
+    "look.start.even_pacing.about": "Starts each frame a full frame after the last one instead of rushing the next frame out right after a slow one. Smoother in heavy scenes (no fast-slow-fast stutter), but the frame rate can be a little lower there. Takes effect at once.",
+    "look.start.even_pacing.label": "Even frame pacing",
     "look.start.fg_backend.about": "Кто выводит и синхронизирует кадры DLSS FG: собственный пейсер moonshine или NVIDIA Streamline (ровнее фреймтаймы). Для Streamline нужны его DLL (sl.interposer.dll и плагины) в папке streamline рядом с moonshine.exe или по пути MOONSHINE_STREAMLINE_DIR. Применяется при следующем запуске.",
     "look.start.fg_backend.label": "Бэкенд генерации кадров",
     "look.start.fixed": "Задано переменной среды или командной строкой: здесь не меняется.",

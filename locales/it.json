@@ -144,6 +144,8 @@
         "look.start.ds_trigger_strength.label": "Intensità trigger DualSense",
         "look.start.ds_triggers.about": "Invia a un DualSense gli effetti dei grilletti del gioco e la vibrazione dei grilletti.",
         "look.start.ds_triggers.label": "Grilletti adattivi DualSense",
+        "look.start.even_pacing.about": "Starts each frame a full frame after the last one instead of rushing the next frame out right after a slow one. Smoother in heavy scenes (no fast-slow-fast stutter), but the frame rate can be a little lower there. Takes effect at once.",
+        "look.start.even_pacing.label": "Even frame pacing",
         "look.start.fg_backend.about": "Chi presenta e cadenza i frame generati da DLSS: il cadenzatore di moonshine o NVIDIA Streamline (tempi dei frame più stabili). Streamline richiede le sue DLL (sl.interposer.dll e i suoi plugin) in una cartella streamline accanto a moonshine.exe o dove indica MOONSHINE_STREAMLINE_DIR. Ha effetto al prossimo avvio.",
         "look.start.fg_backend.label": "Cadenza della generazione di frame",
         "look.start.fixed": "Fissato dall'ambiente o dalla riga di comando: non modificabile qui.",

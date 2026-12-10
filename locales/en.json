@@ -144,6 +144,8 @@
         "look.start.ds_trigger_strength.label": "DualSense trigger intensity",
         "look.start.ds_triggers.about": "Sends the game’s trigger effects and trigger rumble to a DualSense.",
         "look.start.ds_triggers.label": "DualSense adaptive triggers",
+        "look.start.even_pacing.about": "Starts each frame a full frame after the last one instead of rushing the next frame out right after a slow one. Smoother in heavy scenes (no fast-slow-fast stutter), but the frame rate can be a little lower there. Takes effect at once.",
+        "look.start.even_pacing.label": "Even frame pacing",
         "look.start.fg_backend.about": "Who presents and paces DLSS's generated frames: moonshine's own pacer, or NVIDIA Streamline (steadier frame times). Streamline needs its DLLs (sl.interposer.dll and its plugins) in a streamline folder beside moonshine.exe or where MOONSHINE_STREAMLINE_DIR says. Takes effect at the next start.",
         "look.start.fg_backend.label": "Frame generation pacing",
         "look.start.fixed": "Fixed by the environment or the command line: not changed here.",

@@ -143,6 +143,8 @@
         "look.start.ds_trigger_strength.label": "Siła spustów DualSense",
         "look.start.ds_triggers.about": "Przesyła efekty spustów i wibracje spustów z gry do kontrolera DualSense.",
         "look.start.ds_triggers.label": "Adaptacyjne spusty DualSense",
+        "look.start.even_pacing.about": "Starts each frame a full frame after the last one instead of rushing the next frame out right after a slow one. Smoother in heavy scenes (no fast-slow-fast stutter), but the frame rate can be a little lower there. Takes effect at once.",
+        "look.start.even_pacing.label": "Even frame pacing",
         "look.start.fg_backend.about": "Co wyświetla klatki generowane przez DLSS i rozkłada je w czasie: własny mechanizm moonshine albo NVIDIA Streamline (równiejsze czasy klatek). Streamline potrzebuje swoich bibliotek DLL (sl.interposer.dll i jego wtyczek) w folderze streamline obok moonshine.exe lub w miejscu wskazanym przez MOONSHINE_STREAMLINE_DIR. Działa od następnego uruchomienia.",
         "look.start.fg_backend.label": "Wyświetlanie generowanych klatek",
         "look.start.fixed": "Ustawione przez środowisko lub wiersz poleceń: nie można tego zmienić tutaj.",

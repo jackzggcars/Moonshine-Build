@@ -147,6 +147,8 @@
         "look.start.ds_trigger_strength.label": "Intensité des gâchettes DualSense",
         "look.start.ds_triggers.about": "Envoie les effets et vibrations de gâchettes du jeu à une DualSense.",
         "look.start.ds_triggers.label": "Gâchettes adaptatives DualSense",
+        "look.start.even_pacing.about": "Starts each frame a full frame after the last one instead of rushing the next frame out right after a slow one. Smoother in heavy scenes (no fast-slow-fast stutter), but the frame rate can be a little lower there. Takes effect at once.",
+        "look.start.even_pacing.label": "Even frame pacing",
         "look.start.fg_backend.about": "Qui présente et cadence les images générées par DLSS : le cadenceur propre à moonshine ou NVIDIA Streamline (temps d’image plus réguliers). Streamline a besoin de ses DLL (sl.interposer.dll et ses modules) dans un dossier streamline à côté de moonshine.exe ou à l’endroit indiqué par MOONSHINE_STREAMLINE_DIR. Pris en compte au prochain démarrage.",
         "look.start.fg_backend.label": "Rythme de la génération d’images",
         "look.start.fixed": "Fixé par l’environnement ou la ligne de commande : non modifié ici.",
