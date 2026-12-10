@@ -87,6 +87,97 @@ pub(crate) enum Kind {
 thread_local! {
     /// The zone of the stage this thread is in.
     static STAGE: RefCell<Option<Zone>> = const { RefCell::new(None) };
+    /// The place or stage this thread's time goes to now, and since when
+    /// (the clock of [`line`], in every build).
+    static NOW: std::cell::Cell<Option<(Place, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Places, in [`Place`]'s order.
+const PLACES: usize = 26;
+const _: () = assert!(Place::FrameWait as usize == PLACES - 1 && Place::Queue as usize == 17 && Place::Execute as usize == 14);
+
+/// Per place since the last [`line`]: µs, and times entered.
+static SPENT: [[std::sync::atomic::AtomicU64; 2]; PLACES] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; PLACES];
+
+const NAMES: [&str; PLACES] = [
+    "the submission lock",
+    "plan_card_order",
+    "late_blocked",
+    "sweep",
+    "make_waiting",
+    "the write-watch asking",
+    "steps (copies, refreshes, fills)",
+    "preludes",
+    "flushes",
+    "snapshots",
+    "pieces_send",
+    "texture_send",
+    "small_send",
+    "card_before",
+    "execute and signal",
+    "after the send",
+    "waited-for submission",
+    "the title's ExecuteCommandLists, outside the above",
+    "execute_late: join the line",
+    "execute_late: the wait under 256 lists",
+    "land: lists reset",
+    "release_held",
+    "the title's present",
+    "the title's queue Signal",
+    "the title's queue Wait",
+    "frame event wait",
+];
+
+/// This thread's time so far goes to the place it was in; from now on to
+/// `next` (none: to no place). Returns the place it was in.
+fn charge(next: Option<Place>) -> Option<Place> {
+    let now = std::time::Instant::now();
+    let was = NOW.with(|c| c.replace(next.map(|p| (p, now))));
+    if let Some((place, since)) = was {
+        let s = &SPENT[place as usize];
+        s[0].fetch_add(now.duration_since(since).as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+        s[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    was.map(|(p, _)| p)
+}
+
+/// The report's line: the layer's time in each place of the title's
+/// queue calls and present, threads added up, per frame (`frames` since
+/// the last line). `MOONSHINE_SUBMIT_TIMES=0` leaves it out.
+pub(crate) fn line(frames: f64) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| {
+        std::env::var("MOONSHINE_SUBMIT_TIMES")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+            .unwrap_or(true)
+    });
+    let taken: Vec<(usize, u64, u64)> = SPENT
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            (
+                i,
+                s[0].swap(0, std::sync::atomic::Ordering::Relaxed),
+                s[1].swap(0, std::sync::atomic::Ordering::Relaxed),
+            )
+        })
+        .collect();
+    if !on || frames < 1.0 {
+        return;
+    }
+    let mut taken: Vec<_> = taken.into_iter().filter(|t| t.1 > 0).collect();
+    taken.sort_unstable_by_key(|t| std::cmp::Reverse(t.1));
+    let all: u64 = taken.iter().filter(|t| t.0 != Place::FrameWait as usize).map(|t| t.1).sum();
+    let shown: Vec<String> = taken
+        .iter()
+        .map(|&(i, us, n)| format!("{} {:.2} ms ({:.1})", NAMES[i], us as f64 / 1e3 / frames, n as f64 / frames))
+        .collect();
+    tracing::info!(
+        "the layer's time in the title's queue calls and present per frame, by place, threads added up (MOONSHINE_SUBMIT_TIMES=0: off): {:.2} ms outside the frame event wait; {}",
+        all as f64 / 1e3 / frames,
+        shown.join(", ")
+    );
 }
 
 fn of(place: Place) -> Zone {
@@ -129,30 +220,36 @@ fn of(place: Place) -> Zone {
 pub(crate) struct Opened {
     zone: Option<Zone>,
     outer: Option<Zone>,
+    /// The place timed before it ([`charge`]).
+    timed: Option<Place>,
 }
 
 /// In `place` until the guard goes.
 pub(crate) fn enter(place: Place) -> Opened {
+    let timed = charge(Some(place));
     if !moonshine_tracy::ON {
-        return Opened { zone: None, outer: None };
+        return Opened { zone: None, outer: None, timed };
     }
     let zone = of(place);
     let outer = STAGE.with(|s| s.take());
-    Opened { zone: Some(zone), outer }
+    Opened { zone: Some(zone), outer, timed }
 }
 
 /// `Host::submit` until the guard goes: its first stage is the lock.
 pub(crate) fn submission() -> Opened {
+    let timed = charge(Some(Place::Lock));
     if !moonshine_tracy::ON {
-        return Opened { zone: None, outer: None };
+        return Opened { zone: None, outer: None, timed };
     }
     let zone = moonshine_tracy::zone!("submission");
     let outer = STAGE.with(|s| s.replace(Some(of(Place::Lock))));
-    Opened { zone: Some(zone), outer }
+    Opened { zone: Some(zone), outer, timed }
 }
 
 impl Drop for Opened {
     fn drop(&mut self) {
+        // The place it interrupted goes on.
+        charge(self.timed);
         if !moonshine_tracy::ON {
             return;
         }
@@ -167,6 +264,7 @@ impl Drop for Opened {
 
 /// The next stage of a submission (or the next part of a place).
 pub(crate) fn to(place: Place) {
+    charge(Some(place));
     if !moonshine_tracy::ON {
         return;
     }
