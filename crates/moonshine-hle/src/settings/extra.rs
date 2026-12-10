@@ -136,6 +136,12 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("MOONSHINE_ASYNC_SUBMIT"),
     },
     Start {
+        key: "copies_on_graphics",
+        store: Store::Menu,
+        values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
+        first: Some("MOONSHINE_COPIES_ON_GRAPHICS"),
+    },
+    Start {
         key: "heap_early",
         store: Store::Menu,
         values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
@@ -323,6 +329,9 @@ pub(super) fn current(s: &State, i: usize) -> usize {
     if o.key == "heap_early" {
         return usize::from(moonshine_gpu::heapfeed::early_on());
     }
+    if o.key == "copies_on_graphics" {
+        return usize::from(moonshine_gpu::copies_on_graphics());
+    }
     if o.key == "panel_shown" {
         // (What shows now: F9 changes it too.)
         return moonshine_gpu::overlay::perf::size() as usize;
@@ -370,12 +379,14 @@ pub fn set_by_menu(var: &'static str) {
 pub(super) fn set(s: &mut State, i: usize, to: usize) {
     let o = &STARTS[i];
     let value = o.values[to].0;
-    if matches!(o.key, "async_submit" | "heap_early") {
+    if matches!(o.key, "async_submit" | "heap_early" | "copies_on_graphics") {
         // Performance tests: at once and not kept, so a crash with one on
         // does not come back at the next start.
         let on = value == "on";
         if o.key == "async_submit" {
             moonshine_gpu::queue::set_async_submit(on);
+        } else if o.key == "copies_on_graphics" {
+            moonshine_gpu::set_copies_on_graphics(on);
         } else {
             moonshine_gpu::heapfeed::set_early(on);
         }

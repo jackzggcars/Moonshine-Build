@@ -101,6 +101,13 @@ pub(crate) struct Host {
     /// Per host queue, the value of `copy_fence` it was told to wait for
     /// last, or found reached ([`Host::behind_copies`]).
     copy_waited: Mutex<[u64; 2]>,
+    /// Copies put on the graphics queue in place of the copy queue
+    /// ([`copies_on_graphics`]): signalled on the graphics queue behind
+    /// each such send, the last value signalled, and the value the compute
+    /// queue was told to wait for last ([`Host::behind_copies`]).
+    gcopy_fence: ID3D12Fence,
+    gcopy_sent: std::sync::atomic::AtomicU64,
+    gcopy_waited: std::sync::atomic::AtomicU64,
     /// Signalled on the graphics queue behind each send that maps chunks
     /// of the pieces' buffers ([`Host::geometry_tiles_sent`]): the last
     /// value signalled, and the value the copy queue was told to wait for
@@ -528,6 +535,47 @@ fn keep_small(number: u64, (lease, list): Small, held: Vec<std::sync::Arc<crate:
 fn keep_copy(number: u64, (lease, list): Small) {
     lease.closed();
     COPY_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push((number, Some(lease), list));
+}
+
+/// `MOONSHINE_COPIES_ON_GRAPHICS`: the uploads the copy queue would run
+/// ([`Host::copy_send`]: the fed heap's, buffer objects', taken buffers',
+/// the pieces') go in a direct list of their own on the graphics queue,
+/// sent at the same point, ahead of the submission they are for. The
+/// graphics queue then puts no wait for the copy queue ahead of its
+/// submissions (measured: 3.2 ms a frame of the card standing idle behind
+/// 8.6 such waits, the copy queue slow through some 8000 small copies a
+/// frame), and the copies run after the earlier graphics work rather than
+/// beside it. The compute queue waits for them on a fence of their own.
+/// Off by default; on for `1`/`on`/`true`/`yes`; switched in the menu
+/// ([`set_copies_on_graphics`]). Copies already on the copy queue keep
+/// their fence and waits, so it may be switched at any time.
+pub fn copies_on_graphics() -> bool {
+    const UNREAD: u8 = 0;
+    const ON: u8 = 2;
+    match COPIES_ON_GRAPHICS.load(Ordering::Relaxed) {
+        UNREAD => {
+            let on = std::env::var("MOONSHINE_COPIES_ON_GRAPHICS").is_ok_and(|v| {
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")
+            });
+            tracing::info!(on, "copy queue: uploads put on the graphics queue in its place (MOONSHINE_COPIES_ON_GRAPHICS)");
+            let _ = COPIES_ON_GRAPHICS.compare_exchange(UNREAD, if on { ON } else { 1 }, Ordering::Relaxed, Ordering::Relaxed);
+            COPIES_ON_GRAPHICS.load(Ordering::Relaxed) == ON
+        }
+        v => v == ON,
+    }
+}
+
+/// [`copies_on_graphics`]: 0 not read yet, 1 off, 2 on.
+static COPIES_ON_GRAPHICS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Since the last frame line: sends put on the graphics queue
+/// ([`copies_on_graphics`]).
+static COPIES_ON_GRAPHICS_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Switched in the menu while the title runs.
+pub fn set_copies_on_graphics(on: bool) {
+    COPIES_ON_GRAPHICS.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+    tracing::info!(on, "copy queue: uploads on the graphics queue switched in the menu");
 }
 
 /// Copies were sent to the copy queue ([`Host::copy_send`]) that its fence
@@ -1068,7 +1116,7 @@ pub(crate) fn copy_line(frames: f64) {
     copy_say!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
-         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached; early sends of the fed heap's copies {:.1}",
+         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached; early sends of the fed heap's copies {:.1}; sends put on the graphics queue in its place {:.1}",
         h.0,
         h.1,
         o.0,
@@ -1082,6 +1130,7 @@ pub(crate) fn copy_line(frames: f64) {
         n(waits[0]),
         n(waits[1]),
         n(HEAP_EARLY.swap(0, Ordering::Relaxed)),
+        n(COPIES_ON_GRAPHICS_SENT.swap(0, Ordering::Relaxed)),
     );
 }
 
@@ -3287,6 +3336,7 @@ fn create() -> windows::core::Result<Host> {
         })?;
         let copy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let tiles_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+        let gcopy_fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         let event = CreateEventW(None, false, false, None)?;
         let rtv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
@@ -3325,6 +3375,9 @@ fn create() -> windows::core::Result<Host> {
             copy_fence,
             copy_sent: std::sync::atomic::AtomicU64::new(0),
             copy_waited: Mutex::new([0; 2]),
+            gcopy_fence,
+            gcopy_sent: std::sync::atomic::AtomicU64::new(0),
+            gcopy_waited: std::sync::atomic::AtomicU64::new(0),
             tiles_fence,
             tiles_sent: std::sync::atomic::AtomicU64::new(0),
             tiles_waited: std::sync::atomic::AtomicU64::new(0),
@@ -8533,6 +8586,62 @@ impl Host {
                 local[2 * c.class as usize + 1] += len;
             });
         };
+        if copies_on_graphics() {
+            if let Some((lease, list)) = self.small_list() {
+                if let Ok(list7) = list.cast::<ID3D12GraphicsCommandList7>() {
+                    let global = D3D12_GLOBAL_BARRIER {
+                        SyncBefore: D3D12_BARRIER_SYNC_COPY,
+                        SyncAfter: D3D12_BARRIER_SYNC_COPY,
+                        AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
+                        AccessAfter: D3D12_BARRIER_ACCESS_COPY_DEST,
+                    };
+                    let group = D3D12_BARRIER_GROUP {
+                        Type: D3D12_BARRIER_TYPE_GLOBAL,
+                        NumBarriers: 1,
+                        Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &global },
+                    };
+                    let mut local = [0u64; 2 * COPY_CLASSES];
+                    let value = self.gcopy_sent.load(Ordering::Acquire) + 1;
+                    let graphics = &self.queues[crate::queues::GRAPHICS];
+                    // SAFETY: `list` is a direct list open on this thread's
+                    // allocator; the buffers stay live until `number`
+                    // finishes, which the graphics queue runs behind these
+                    // copies; the barrier orders overlapping runs.
+                    let sent = unsafe {
+                        crate::submitzones::host(|| -> windows::core::Result<()> {
+                            for r_idx in 0..count {
+                                if r_idx > 0 {
+                                    list7.Barrier(&[group]);
+                                }
+                                emit_run(&list, r_idx, &mut local);
+                            }
+                            list.Close()?;
+                            graphics.ExecuteCommandLists(&[Some(list.cast()?)]);
+                            graphics.Signal(&self.gcopy_fence, value)?;
+                            Ok(())
+                        })
+                    };
+                    if let Err(e) = sent {
+                        fail(format_args!("copies could not be sent on the graphics queue ({e})"));
+                    }
+                    self.gcopy_sent.store(value, Ordering::Release);
+                    keep_small(number, (lease, list), Vec::new());
+                    for (idx, val) in local.into_iter().enumerate() {
+                        if val != 0 {
+                            COPY_COUNTS[idx].fetch_add(val, Ordering::Relaxed);
+                        }
+                    }
+                    COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
+                    COPIES_ON_GRAPHICS_SENT.fetch_add(1, Ordering::Relaxed);
+                    return;
+                }
+                // No enhanced barriers: the copy queue's way below. The
+                // list goes back closed and empty.
+                // SAFETY: our open list.
+                let _ = unsafe { list.Close() };
+                keep_small(number, (lease, list), Vec::new());
+            }
+        }
         let mut first_list: Option<Small> = None;
         if opt && count > 1 {
             let Some((lease, list)) = self.copy_list() else {
@@ -8652,6 +8761,19 @@ impl Host {
     /// under the lock of [`Host::copy_waited`], so that whatever any thread
     /// sends to the queue after it returns is behind the copies.
     fn behind_copies(&self, queue: usize) {
+        if queue != crate::queues::GRAPHICS {
+            // Copies put on the graphics queue ([`copies_on_graphics`]).
+            let value = self.gcopy_sent.load(Ordering::Acquire);
+            if value > self.gcopy_waited.swap(value, Ordering::AcqRel)
+                // SAFETY: a plain query.
+                && unsafe { self.gcopy_fence.GetCompletedValue() } < value
+            {
+                // SAFETY: our queue and a fence signalled on the graphics queue.
+                if let Err(e) = unsafe { self.queues[queue].Wait(&self.gcopy_fence, value) } {
+                    fail(format_args!("a host queue could not be told to wait for copies on the graphics queue ({e})"));
+                }
+            }
+        }
         self.signal_copies();
         let value = self.copy_sent.load(Ordering::Acquire);
         let mut waited = self.copy_waited.lock().unwrap_or_else(|e| e.into_inner());

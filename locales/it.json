@@ -127,6 +127,8 @@
         "look.start.card_budget.label": "Limite VRAM",
         "look.start.controls.about": "Quali dispositivi di input usa il layer: Auto (gamepad e tastiera/mouse funzionano insieme), solo Tastiera e mouse, oppure solo Gamepad. Ha effetto al prossimo avvio.",
         "look.start.controls.label": "Modalità di input",
+        "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
+        "look.start.copies_on_graphics.label": "Uploads on the graphics queue (test)",
         "look.start.display_mode.about": "Finestra o schermo intero senza bordi, subito e a ogni avvio. Anche Alt+Invio lo cambia durante il gioco.",
         "look.start.display_mode.label": "Modalità finestra",
         "look.start.ds_haptics.about": "Invia il sottomix audio PadHaptics del gioco agli attuatori USB del DualSense (canali 3–4; l'altoparlante integrato resta muto). Si attiva e disattiva subito quando è agganciato.",

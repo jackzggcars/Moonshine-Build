@@ -130,6 +130,8 @@
         "look.start.card_budget.label": "VRAM-Grenze",
         "look.start.controls.about": "Welche Eingabegeräte verwendet werden: Auto (Controller sowie Tastatur/Maus gleichzeitig), nur Tastatur & Maus oder nur Controller. Wirkt beim nächsten Start.",
         "look.start.controls.label": "Eingabemodus",
+        "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
+        "look.start.copies_on_graphics.label": "Uploads on the graphics queue (test)",
         "look.start.display_mode.about": "Fenster oder randloses Vollbild, sofort und bei jedem Start. Alt+Eingabe wechselt auch im Spiel.",
         "look.start.display_mode.label": "Fenstermodus",
         "look.start.ds_haptics.about": "Leitet den PadHaptics-Submix des Spiels an die USB-Aktuatoren des DualSense (Kanäle 3–4; Lautsprecher bleibt stumm). Sofort umschaltbar.",

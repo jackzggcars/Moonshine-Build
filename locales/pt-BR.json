@@ -126,6 +126,8 @@
         "look.start.card_budget.label": "Limite de VRAM",
         "look.start.controls.about": "Quais dispositivos a camada usa: Auto (controle e teclado/mouse juntos), somente teclado e mouse, ou somente controle. Vale na próxima inicialização.",
         "look.start.controls.label": "Modo de entrada",
+        "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
+        "look.start.copies_on_graphics.label": "Uploads on the graphics queue (test)",
         "look.start.display_mode.about": "Janela ou tela cheia sem bordas, na hora e a cada inicialização. Alt+Enter também alterna durante o jogo.",
         "look.start.display_mode.label": "Modo de janela",
         "look.start.ds_haptics.about": "Envia a submixagem PadHaptics do jogo aos atuadores USB do DualSense (canais 3–4; o alto-falante fica mudo). Alterna ao vivo.",

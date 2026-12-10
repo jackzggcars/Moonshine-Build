@@ -124,6 +124,8 @@
     "look.start.card_budget.label": "Лимит VRAM",
     "look.start.controls.about": "Какие устройства ввода использует слой: Авто (геймпад и клавиатура с мышью работают вместе), только Клавиатура и мышь или только Геймпад. Применяется при следующем запуске.",
     "look.start.controls.label": "Режим ввода",
+    "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
+    "look.start.copies_on_graphics.label": "Uploads on the graphics queue (test)",
     "look.start.display_mode.about": "Окно или полноэкранный режим без рамки, сразу и при каждом запуске. Alt+Enter также переключает его в игре.",
     "look.start.display_mode.label": "Режим окна",
     "look.start.ds_haptics.about": "Направляет субмикс PadHaptics игры на USB-вибромоторы DualSense (каналы 3–4; встроенный динамик остаётся без звука). Переключается на лету при активных хуках.",

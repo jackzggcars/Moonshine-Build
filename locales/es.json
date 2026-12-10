@@ -128,6 +128,8 @@
         "look.start.card_budget.label": "Límite de VRAM",
         "look.start.controls.about": "Qué dispositivos usa la capa: Auto (mando y teclado/ratón a la vez), solo teclado y ratón, o solo mando. Se aplica en el próximo inicio.",
         "look.start.controls.label": "Modo de entrada",
+        "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
+        "look.start.copies_on_graphics.label": "Uploads on the graphics queue (test)",
         "look.start.display_mode.about": "Ventana o pantalla completa sin bordes, al momento y en cada inicio. Alt+Intro también lo cambia mientras juegas.",
         "look.start.display_mode.label": "Modo de ventana",
         "look.start.ds_haptics.about": "Envía la submezcla PadHaptics del juego a los actuadores USB del DualSense (canales 3–4; el altavoz permanece en silencio). Se aplica al instante.",

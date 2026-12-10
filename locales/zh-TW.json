@@ -129,6 +129,8 @@
         "look.start.card_budget.label": "顯示記憶體上限",
         "look.start.controls.about": "相容層使用的輸入裝置：自動（手把與鍵鼠同時可用）、僅鍵盤與滑鼠，或僅手把。下次啟動生效。",
         "look.start.controls.label": "輸入模式",
+        "look.start.copies_on_graphics.about": "Uploads of the game's changed memory go on the graphics queue instead of the separate copy queue, so drawing no longer waits for the copy queue at each submission. A test: takes effect at once and is off again at the next start.",
+        "look.start.copies_on_graphics.label": "Uploads on the graphics queue (test)",
         "look.start.display_mode.about": "視窗或無邊框全螢幕，立即生效且每次啟動時生效。遊戲中也可用 Alt+Enter 切換。",
         "look.start.display_mode.label": "視窗模式",
         "look.start.ds_haptics.about": "將遊戲的 PadHaptics 子混音輸出至 DualSense USB 致動器（3–4 聲道；內建揚聲器保持靜音）。已掛鉤時即時生效。",
