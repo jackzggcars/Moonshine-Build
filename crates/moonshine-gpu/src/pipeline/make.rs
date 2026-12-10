@@ -479,6 +479,7 @@ fn refresh_drawn_commit_guard() {
             headroom_mib = commit.headroom() >> 20,
             "pipelines: Windows commit headroom is back above 6 GiB; drawn-pipeline and quad mask variant retention resumed"
         );
+        requeue_released_kept_ones();
         return;
     }
     if !was && paused {
@@ -492,6 +493,59 @@ fn refresh_drawn_commit_guard() {
                 "pipelines: Windows commit headroom fell below 4 GiB; pausing drawn-pipeline and quad mask variant retention to avoid OOM"
             );
         }
+    }
+}
+
+/// Whether a pipeline released while retention was paused is one retention
+/// would have kept, and is released now: a graphics one, drawn in an earlier
+/// run or a quad mask variant, not made, not queued, and passed over for its
+/// blob ([`Pending::release_if_unasked`]).
+fn released_but_kept_kind(computes: bool, drawn: bool, quad_variant: bool, made: bool, queued: bool, warmed: bool) -> bool {
+    !computes && (drawn || quad_variant) && !made && !queued && warmed
+}
+
+/// Once retention resumes ([`refresh_drawn_commit_guard`]), the pipelines
+/// it would have kept but released during the pause are queued again for
+/// the workers, behind any a draw asks for ([`QUEUED`]): made from their
+/// blobs and kept, they are ready before their first draw, which would
+/// otherwise make each on the drawing thread. On its own thread, since the
+/// resume is seen in the middle of making a pipeline.
+fn requeue_released_kept_ones() {
+    let spawned = std::thread::Builder::new().name("moonshine-pipelines-requeue".into()).spawn(|| {
+        let candidates: Vec<Arc<Pending>> = {
+            let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+            shared.as_ref().map_or_else(Vec::new, |m| m.values().cloned().collect())
+        };
+        let mut queued = 0u64;
+        for p in candidates {
+            if DRAWN_COMMIT_LOW.load(Ordering::Relaxed) {
+                break;
+            }
+            let wanted = {
+                // Under the queue's lock, as the release was.
+                let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+                let wanted = released_but_kept_kind(
+                    p.computes(),
+                    keep_drawn_pipeline(&p.key),
+                    p.base.is_some(),
+                    p.made.get().is_some(),
+                    p.queue_state.load(Ordering::Relaxed) != NOT_QUEUED,
+                    p.warmed.load(Ordering::Relaxed),
+                );
+                if wanted {
+                    p.warmed.store(false, Ordering::Relaxed);
+                }
+                wanted
+            };
+            if wanted {
+                start(&p, QUEUED);
+                queued += 1;
+            }
+        }
+        tracing::info!(queued, "pipelines: the ones released while retention was paused are queued to be made and kept");
+    });
+    if let Err(e) = spawned {
+        tracing::warn!(error = %e, "pipelines: the requeue of released pipelines did not start");
     }
 }
 
@@ -1721,6 +1775,8 @@ fn progress() {
                         shader_cache_hits,
                         shader_cache_misses,
                         worker_priority_boosts = BOOSTS.load(Ordering::Relaxed),
+                        workers_held_for_commit = COMMIT_HELD.load(Ordering::Relaxed),
+                        workers_held_for_commit_s = COMMIT_HELD_MS.load(Ordering::Relaxed) / 1000,
                         "pipelines: every queued one is made, the title gets its input"
                     );
                     if quad_prewarm() {
@@ -2168,6 +2224,7 @@ fn workers() -> bool {
                             WORKERS.fetch_sub(1, Ordering::Relaxed);
                             return;
                         }
+                        wait_for_commit_room(i, steady);
                         let asked = Instant::now();
                         let p = next(i);
                         // A draw asked for it before this worker took it: a
@@ -2214,6 +2271,72 @@ fn workers() -> bool {
         }
         running
     })
+}
+
+/// Windows commit headroom the second worker needs before it takes a
+/// pipeline; each one after it needs [`WORKER_COMMIT_STEP_BYTES`] more. The
+/// first worker never waits, and a draw that needs a pipeline makes it on
+/// its own thread meanwhile, so nothing stands on these waits. One 16 GB PC
+/// fell to 3.9 GB of headroom in the menu's first compile, every worker and
+/// the driver's compiler at once: below the 4 GiB floor of the drawn
+/// pipelines' retention ([`DRAWN_LOW_COMMIT_HEADROOM_BYTES`]), which these
+/// steps stay above.
+const WORKER_COMMIT_HEADROOM_BYTES: u64 = 5 << 30;
+const WORKER_COMMIT_STEP_BYTES: u64 = 512 << 20;
+/// How long a held-back worker sleeps before it looks again.
+const WORKER_COMMIT_RECHECK: Duration = Duration::from_millis(250);
+
+/// Whether worker `index` may take a pipeline with `headroom_bytes` of
+/// commit headroom left ([`WORKER_COMMIT_HEADROOM_BYTES`]).
+fn worker_may_take(index: usize, headroom_bytes: u64) -> bool {
+    index == 0 || headroom_bytes >= WORKER_COMMIT_HEADROOM_BYTES + (index as u64 - 1) * WORKER_COMMIT_STEP_BYTES
+}
+
+/// Times a worker was held back for commit headroom, and the time it spent so.
+static COMMIT_HELD: AtomicU64 = AtomicU64::new(0);
+static COMMIT_HELD_MS: AtomicU64 = AtomicU64::new(0);
+
+/// The system's commit headroom, sampled at most every
+/// [`WORKER_COMMIT_RECHECK`] for all the workers together.
+fn commit_headroom_now() -> Option<u64> {
+    static LAST: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, headroom)) = *last
+        && at.elapsed() < WORKER_COMMIT_RECHECK
+    {
+        return Some(headroom);
+    }
+    let headroom = SystemCommit::sample()?.headroom();
+    *last = Some((Instant::now(), headroom));
+    Some(headroom)
+}
+
+/// Holds worker `index` back while the commit headroom is below its step
+/// ([`worker_may_take`]), and returns at once when it cannot be read or
+/// the worker is one the end of the hold sends away ([`leaves`]).
+fn wait_for_commit_room(index: usize, steady: usize) {
+    let began = Instant::now();
+    let mut held = false;
+    while let Some(headroom) = commit_headroom_now() {
+        if worker_may_take(index, headroom) || leaves(index, steady, holding_input()) {
+            break;
+        }
+        if !held {
+            held = true;
+            if COMMIT_HELD.fetch_add(1, Ordering::Relaxed) == 0 {
+                tracing::info!(
+                    worker = index,
+                    headroom_mib = headroom >> 20,
+                    needs_mib = (WORKER_COMMIT_HEADROOM_BYTES + (index as u64 - 1) * WORKER_COMMIT_STEP_BYTES) >> 20,
+                    "pipelines: a worker waits for Windows commit headroom before its next pipeline (the first worker and waiting draws go on)"
+                );
+            }
+        }
+        std::thread::sleep(WORKER_COMMIT_RECHECK);
+    }
+    if held {
+        COMMIT_HELD_MS.fetch_add(u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
 }
 
 /// Whether the workers run at normal priority while the title is held at
@@ -2675,6 +2798,32 @@ mod tests {
         assert!(!parse_keep_world_load(Some("off")));
         assert!(!parse_keep_world_load(Some("0")));
         assert!(!parse_keep_world_load(Some(" 0 ")));
+    }
+
+    #[test]
+    fn workers_past_the_first_wait_for_commit_headroom_in_steps() {
+        const MIB: u64 = 1 << 20;
+        // The first worker never waits.
+        assert!(worker_may_take(0, 0));
+        assert!(worker_may_take(1, 5 * 1024 * MIB));
+        assert!(!worker_may_take(1, 5 * 1024 * MIB - 1));
+        assert!(!worker_may_take(2, 5 * 1024 * MIB));
+        assert!(worker_may_take(2, 5 * 1024 * MIB + 512 * MIB));
+        assert!(worker_may_take(3, 6 * 1024 * MIB));
+        // Every step stays above the 4 GiB floor of drawn-pipeline retention.
+        assert!(WORKER_COMMIT_HEADROOM_BYTES > DRAWN_LOW_COMMIT_HEADROOM_BYTES);
+    }
+
+    #[test]
+    fn only_released_drawn_graphics_pipelines_are_queued_again() {
+        // (computes, drawn, quad variant, made, queued, warmed)
+        assert!(released_but_kept_kind(false, true, false, false, false, true));
+        assert!(released_but_kept_kind(false, false, true, false, false, true));
+        assert!(!released_but_kept_kind(true, true, false, false, false, true));
+        assert!(!released_but_kept_kind(false, false, false, false, false, true));
+        assert!(!released_but_kept_kind(false, true, false, true, false, true));
+        assert!(!released_but_kept_kind(false, true, false, false, true, true));
+        assert!(!released_but_kept_kind(false, true, false, false, false, false));
     }
 
     #[test]

@@ -302,13 +302,18 @@ mod tests {
     #[test]
     fn a_tick_is_slept_to_and_not_far_past() {
         for ms in [1u64, 5, 17, 33] {
-            let deadline = Instant::now() + Duration::from_millis(ms);
-            sleep_until(deadline);
-            let late = Instant::now().saturating_duration_since(deadline);
-            assert!(Instant::now() >= deadline, "{ms} ms: woke early");
-            // `Sleep` was up to 2 ms late; a loaded test machine may still be
-            // a little late, but not by a timer tick.
-            assert!(late < Duration::from_millis(1), "{ms} ms: {late:?} late");
+            // The best of five tries: with every other test running beside it
+            // the thread is sometimes not scheduled in time, which no timer
+            // can help (one such run was 2.4 ms late at 5 ms); `Sleep` alone
+            // was up to 2 ms late on every try.
+            let mut best = Duration::MAX;
+            for _ in 0..5 {
+                let deadline = Instant::now() + Duration::from_millis(ms);
+                sleep_until(deadline);
+                assert!(Instant::now() >= deadline, "{ms} ms: woke early");
+                best = best.min(Instant::now().saturating_duration_since(deadline));
+            }
+            assert!(best < Duration::from_millis(1), "{ms} ms: {best:?} late at best");
         }
     }
 
