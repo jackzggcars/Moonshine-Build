@@ -299,8 +299,11 @@ static QUEUED_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// ahead of each submission. Off by default while a device loss on loading in the
 /// runs that had it is looked into; 1024 is the size meant.
 fn early_bytes() -> u64 {
-    static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *BYTES.get_or_init(|| {
+    let now = EARLY_BYTES.load(Ordering::Relaxed);
+    if now != u64::MAX {
+        return now;
+    }
+    let read = (|| {
         let kb = std::env::var("MOONSHINE_HEAP_EARLY_KB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
@@ -309,7 +312,23 @@ fn early_bytes() -> u64 {
             tracing::info!(kb, "the fed graphics heap: copies go to the copy queue early, once this many KiB wait (MOONSHINE_HEAP_EARLY_KB=0: off)");
         }
         kb << 10
-    })
+    })();
+    let _ = EARLY_BYTES.compare_exchange(u64::MAX, read, Ordering::Relaxed, Ordering::Relaxed);
+    EARLY_BYTES.load(Ordering::Relaxed)
+}
+
+/// [`early_bytes`] once read or switched (`u64::MAX`: not read yet).
+static EARLY_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Whether the early send is on now (the menu shows it).
+pub fn early_on() -> bool {
+    early_bytes() > 0
+}
+
+/// The early send switched while the title runs (the menu): on at 1 MiB, or off.
+pub fn set_early(on: bool) {
+    EARLY_BYTES.store(if on { 1024 << 10 } else { 0 }, Ordering::Relaxed);
+    tracing::info!(on, "the fed graphics heap: early sends switched in the menu");
 }
 
 /// After an announcement: where enough copies wait ([`early_bytes`]),

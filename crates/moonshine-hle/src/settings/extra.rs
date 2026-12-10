@@ -128,6 +128,31 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("MOONSHINE_PERF_OVERLAY"),
     },
     Start { key: "advisor", store: Store::Menu, values: ON_OFF, first: Some("MOONSHINE_NO_ADVISOR") },
+    // Performance tests: the first three take effect at once.
+    Start {
+        key: "async_submit",
+        store: Store::Menu,
+        values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
+        first: Some("MOONSHINE_ASYNC_SUBMIT"),
+    },
+    Start {
+        key: "heap_early",
+        store: Store::Menu,
+        values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
+        first: Some("MOONSHINE_HEAP_EARLY_KB"),
+    },
+    Start {
+        key: "auto_resolution",
+        store: Store::Menu,
+        values: &[("on", "menu.choice.on"), ("off", "menu.choice.off")],
+        first: Some("MOONSHINE_AUTO_RES"),
+    },
+    Start {
+        key: "ray_tracing",
+        store: Store::Menu,
+        values: &[("on", "menu.choice.on"), ("off", "menu.choice.off")],
+        first: Some("MOONSHINE_RT"),
+    },
     Start {
         key: "panel_shown",
         store: Store::Menu,
@@ -286,6 +311,12 @@ pub(super) fn current(s: &State, i: usize) -> usize {
         return usize::from(performance_backup_available(s));
     }
     let o = &STARTS[i];
+    if o.key == "async_submit" {
+        return usize::from(moonshine_gpu::queue::async_submit_on());
+    }
+    if o.key == "heap_early" {
+        return usize::from(moonshine_gpu::heapfeed::early_on());
+    }
     if o.key == "panel_shown" {
         // (What shows now: F9 changes it too.)
         return moonshine_gpu::overlay::perf::size() as usize;
@@ -333,6 +364,18 @@ pub fn set_by_menu(var: &'static str) {
 pub(super) fn set(s: &mut State, i: usize, to: usize) {
     let o = &STARTS[i];
     let value = o.values[to].0;
+    if matches!(o.key, "async_submit" | "heap_early") {
+        // Performance tests: at once and not kept, so a crash with one on
+        // does not come back at the next start.
+        let on = value == "on";
+        if o.key == "async_submit" {
+            moonshine_gpu::queue::set_async_submit(on);
+        } else {
+            moonshine_gpu::heapfeed::set_early(on);
+        }
+        println!("settings       menu: {} -> {} (this session only)", o.key, name(o.values[to].1));
+        return;
+    }
     if o.key == "panel_shown" {
         // At once and not kept: the panel at the start is `perf_overlay`'s.
         moonshine_gpu::overlay::perf::set_size(moonshine_gpu::overlay::perf::Size::of(to as u32));
@@ -376,6 +419,12 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
             name(o.values[to].1),
             if now { "" } else { " at the next start" }
         );
+        return;
+    }
+    if o.key == "auto_resolution" {
+        // At once, and kept.
+        moonshine_gpu::autores::set_on(value == "on");
+        println!("settings       menu: auto_resolution -> {}", name(o.values[to].1));
         return;
     }
     if o.key == "haptics_gain" {

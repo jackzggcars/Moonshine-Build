@@ -152,12 +152,31 @@ fn decide(seconds: &[Second], cap: f64, rung: usize, top: usize, floor: usize, u
 
 /// `MOONSHINE_AUTO_RES`: on unless `0`, `off`, `false` or `no`.
 fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let off = std::env::var("MOONSHINE_AUTO_RES")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
-        !off
-    })
+    match ON.load(Relaxed) {
+        1 => false,
+        2 => true,
+        _ => {
+            let off = std::env::var("MOONSHINE_AUTO_RES")
+                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+            let _ = ON.compare_exchange(0, if off { 1 } else { 2 }, Relaxed, Relaxed);
+            !off
+        }
+    }
+}
+
+/// [`on`]'s state: 0 not read yet, 1 off, 2 on.
+static ON: AtomicU32 = AtomicU32::new(0);
+
+/// Switched while the title runs (the menu). Turned off, the render size
+/// goes back to the chosen one at the title's next frame reset.
+pub fn set_on(on: bool) {
+    ON.store(if on { 2 } else { 1 }, Relaxed);
+    if !on {
+        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        *state = None;
+        crate::dlss::ask_scale_auto(crate::dlss::chosen_scale());
+    }
+    tracing::info!(on, "automatic resolution: switched in the menu");
 }
 
 /// The rung of the least render size ([`MOONSHINE_AUTO_RES_FLOOR`]).

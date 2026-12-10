@@ -305,8 +305,11 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// submission reads may be taken from title memory any time before its
 /// fence is reached, as it is here.
 pub(crate) fn async_submit() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
+    match ASYNC.load(Ordering::Relaxed) {
+        ASYNC_OFF => false,
+        ASYNC_ON => crate::host::late(),
+        _ => {
+            let on = {
         let asked = std::env::var("MOONSHINE_ASYNC_SUBMIT")
             .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
         let on = asked && crate::host::late();
@@ -315,8 +318,33 @@ pub(crate) fn async_submit() -> bool {
             "queues: the title's submissions are prepared and sent by a thread of ours, the title's call returning at once \
              (MOONSHINE_ASYNC_SUBMIT=1: on; off by default, being tested)"
         );
-        on
-    })
+                on
+            };
+            let _ = ASYNC.compare_exchange(ASYNC_UNREAD, if on { ASYNC_ON } else { ASYNC_OFF }, Ordering::Relaxed, Ordering::Relaxed);
+            on
+        }
+    }
+}
+
+/// Whether [`async_submit`] is on now (the menu shows it).
+pub fn async_submit_on() -> bool {
+    async_submit()
+}
+
+/// [`async_submit`]'s state: not read yet, off, on.
+static ASYNC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(ASYNC_UNREAD);
+const ASYNC_UNREAD: u8 = 0;
+const ASYNC_OFF: u8 = 1;
+const ASYNC_ON: u8 = 2;
+
+/// [`async_submit`] switched while the title runs (the menu). Turned off,
+/// what the queues still hold is sent by our thread as before; from then on
+/// the title's thread prepares its submissions itself.
+pub fn set_async_submit(on: bool) {
+    let _ = async_submit();
+    ASYNC.store(if on { ASYNC_ON } else { ASYNC_OFF }, Ordering::Relaxed);
+    tracing::info!(on, "queues: the title's submissions prepared by a thread of ours, switched in the menu");
+    wake_submit_worker();
 }
 
 /// Work for [`submit_worker`]: set when a queue was given a submission.
