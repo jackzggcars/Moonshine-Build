@@ -8368,13 +8368,15 @@ impl Host {
         let (owned, up): (Vec<_>, Vec<_>) = owned_all
             .into_iter()
             .partition(|send| send.copy.readback().is_some());
-        let heap = if crate::heapfeed::queued() {
-            crate::heapfeed::take_for_send(number)
-        } else {
-            None
-        };
-        let total = pieces.len() + up.len() + heap.as_ref().map_or(0, |(q, _)| q.len());
-        if total > 0 {
+        // The fed heap's copies (`crate::heapfeed::send_with`, which merges
+        // its small writes and retires its own buffers) go in the same call.
+        let sent = std::cell::Cell::new(false);
+        let send_all = |heap: &[CopyRef<'_>]| {
+            let total = pieces.len() + up.len() + heap.len();
+            if total == 0 {
+                return;
+            }
+            sent.set(true);
             if !pieces.is_empty() {
                 crate::sparse::send(self);
                 self.copies_behind_tiles();
@@ -8400,20 +8402,16 @@ impl Host {
                     len: send.len,
                 });
             }
-            if let Some((ref queued, ref buffer)) = heap {
-                for q in queued {
-                    copies.push(CopyRef {
-                        class: CopyClass::Heap,
-                        to: buffer,
-                        from: &q.buffer,
-                        offset: q.offset,
-                        at: q.at,
-                        len: q.len,
-                    });
-                }
-            }
+            copies.extend(heap.iter().map(|c| CopyRef { class: c.class, to: c.to, from: c.from, offset: c.offset, at: c.at, len: c.len }));
             self.copy_send_refs(number, &copies);
-            drop(copies);
+        };
+        if crate::heapfeed::queued() {
+            crate::heapfeed::send_with(number, &send_all);
+        }
+        if !sent.get() {
+            send_all(&[]);
+        }
+        if sent.get() {
             if !pieces.is_empty() {
                 crate::pieces::sent(&pieces);
             }
@@ -8429,14 +8427,6 @@ impl Host {
                     retired_up.push(send.upload);
                 }
                 retired_shadows.push(send.copy);
-            }
-            if let Some((queued, _buffer)) = heap {
-                for q in queued {
-                    if q.arena.is_none() {
-                        retired_bytes = retired_bytes.saturating_add(q.len as usize);
-                        retired_up.push(q.buffer);
-                    }
-                }
             }
             if !pieces.is_empty() || !retired_up.is_empty() || !retired_shadows.is_empty() {
                 retire_release(retired_bytes, (pieces, retired_up, retired_shadows));
@@ -8797,20 +8787,6 @@ impl Host {
     /// work so [`Host::copy_queue`] can advance and signal concurrently with
     /// CPU submission preparation. Called under the submission lock, as
     /// [`Host::copy_send`] is.
-    /// The fed heap's copies queued so far go to the copy queue now, ahead
-    /// of the next submission, where no submission is being made (the
-    /// submission lock is free): they run while the title still records,
-    /// and the next submission's queue finds them done
-    /// ([`Host::behind_copies`]). Their lists and staging pieces are kept
-    /// until the next submission has finished, which goes behind them.
-    pub(crate) fn heap_send_early(&self) {
-        let Ok(_submitted) = self.submitted.try_lock() else { return };
-        let next = STARTED.load(Ordering::SeqCst) + 1;
-        crate::heapfeed::send(self, next);
-        self.signal_copies();
-        HEAP_EARLY.fetch_add(1, Ordering::Relaxed);
-    }
-
     fn signal_copies(&self) {
         if COPIES_UNSIGNALLED.swap(false, Ordering::Relaxed) {
             let value = self.copy_sent.load(Ordering::Acquire) + 1;
