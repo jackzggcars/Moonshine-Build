@@ -230,7 +230,7 @@
         "menu.page_about.untested": "Odczytywane przez grę; ich działanie na tym komputerze jest nieznane.",
         "menu.status.no_hooks": "Brak hooków dla tej wersji: ustawienia gry nie są zmieniane.",
         "menu.status.this_run": "Ta sesja: {0}.",
-        "menu.title": "Ustawienia",
+        "menu.title": "Moonshine · Ustawienia",
         "menu.value.default": "domyślne",
         "menu.value.title": "gry",
         "menu.when.env": "środowisko",

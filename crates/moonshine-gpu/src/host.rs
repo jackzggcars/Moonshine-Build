@@ -2979,7 +2979,7 @@ pub(crate) fn tier_text(tier: i32) -> String {
 }
 
 /// Where the GPUs moonshine supports are listed.
-const SUPPORTED_GPUS: &str = "https://github.com/larpcity/larp/blob/main/docs/troubleshooting-and-crashes.md";
+const SUPPORTED_GPUS: &str = "https://github.com/jackzggcars/Moonshine-Build/blob/main/docs/troubleshooting-and-crashes.md";
 
 /// Under Wine/Proton the tier is vkd3d-proton's answer, which settings can
 /// lower on a capable card.

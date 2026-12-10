@@ -228,7 +228,7 @@
     "menu.page_about.untested": "Читается игрой; эффект на этом ПК не проверен.",
     "menu.status.no_hooks": "Нет хуков для этого билда: настройки игры не меняются.",
     "menu.status.this_run": "Сейчас: {0}.",
-    "menu.title": "Настройки",
+    "menu.title": "Moonshine · Настройки",
     "menu.value.default": "по умолч.",
     "menu.value.title": "игра",
     "menu.when.env": "переменная",

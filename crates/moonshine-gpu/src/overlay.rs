@@ -290,19 +290,20 @@ impl Look {
     }
 }
 
-const BACKGROUND: [u8; 3] = [16, 18, 24];
-const BORDER: [u8; 3] = [58, 74, 102];
-const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
-const RULE: [u8; 3] = [46, 54, 70];
-const MARK: [u8; 3] = [238, 241, 246];
+// Moonshine Build's colours (its logo's night blue, violet and pink).
+const BACKGROUND: [u8; 3] = [20, 14, 46];
+const BORDER: [u8; 3] = [168, 72, 196];
+const TITLE_BAND: [u8; 3] = [52, 30, 128];
+const SELECTED_BAND: [u8; 3] = [118, 40, 132];
+const RULE: [u8; 3] = [78, 48, 132];
+const MARK: [u8; 3] = [255, 240, 252];
 
 fn tone(tone: Tone) -> [u8; 3] {
     match tone {
-        Tone::Heading => [238, 241, 246],
-        Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
+        Tone::Heading => [255, 246, 252],
+        Tone::Text => [230, 220, 246],
+        Tone::Dim => [150, 132, 190],
+        Tone::Value => [255, 140, 206],
         Tone::Fixed => [228, 182, 100],
         Tone::Now => [132, 204, 148],
         Tone::Later => [212, 170, 112],

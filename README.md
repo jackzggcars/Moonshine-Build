@@ -1,6 +1,13 @@
-# Moonshine Build (`moonshine`)
+<p align="center">
+  <img src="docs/assets/moonshine-logo.webp" alt="Moonshine Build logo: a glowing moonshine jug marked xXx over a blue-to-pink gradient with palm fronds" width="220">
+</p>
 
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+<h1 align="center">Moonshine Build</h1>
+
+<p align="center"><code>moonshine</code> &middot; a locked 30 fps on mid-range PCs</p>
+
+
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-ff4fa0.svg)](LICENSE)
 
 **Moonshine Build** is a fork of [LarpCity](https://github.com/larpcity/larp) (itself a modified
 version of [VIctory](https://github.com/Marvisak/VIctory)), a compatibility layer that runs an

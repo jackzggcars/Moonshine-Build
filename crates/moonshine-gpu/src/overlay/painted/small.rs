@@ -3,7 +3,7 @@
 
 use super::super::panels::{self, Part};
 use super::canvas::{Align, Canvas};
-use super::paint::{O_CYAN, O_LABEL, O_WHITE, Snapshot};
+use super::paint::{O_BRAND, O_CYAN, O_LABEL, O_WHITE, Snapshot};
 
 /// The reference's height: layouts are drawn for a screen of this many pixels and scaled to the
 /// screen's own.
@@ -19,6 +19,7 @@ pub(super) fn scale(height: u32) -> f32 {
 pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
     let k = scale(height) * panels::scale();
     let mut parts: Vec<(String, i32, [u8; 3])> = vec![
+        ("MOONSHINE".into(), 700, O_BRAND),
         (format!("{:.0}", s.fps), 600, O_WHITE),
         ("FPS".into(), 400, O_LABEL),
     ];
@@ -42,6 +43,8 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
         .map(|(i, p)| {
             if i == 0 {
                 0.0
+            } else if parts[i - 1].1 == 700 {
+                14.0
             } else if p.1 == 600
                 && parts[i - 1].1 == 400
                 && parts[i - 1].0 != "FG"
@@ -62,7 +65,7 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
         x += gaps[i];
         // (Each text's middle on the box's: the figures are drawn larger than the size asked,
         // `canvas::FIGURES`, and Bahnschrift sits a little lower in its cell.)
-        let (drawn, lift) = if *weight >= 600 {
+        let (drawn, lift) = if *weight == 600 {
             (size * super::canvas::FIGURES, 1.5)
         } else {
             (size, 0.0)

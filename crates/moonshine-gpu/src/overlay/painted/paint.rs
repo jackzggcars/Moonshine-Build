@@ -17,7 +17,9 @@ pub(super) struct Snapshot {
     pub(super) height: u32,
 }
 
-// Palette (sRGB 0..255), the settings menu's.
+// Palette (sRGB 0..255), the settings menu's: Moonshine Build's lilac and pink.
 pub(super) const O_WHITE: [u8; 3] = [255, 255, 255];
-pub(super) const O_LABEL: [u8; 3] = [213, 162, 212];
-pub(super) const O_CYAN: [u8; 3] = [253, 116, 175];
+pub(super) const O_LABEL: [u8; 3] = [226, 176, 246];
+pub(super) const O_CYAN: [u8; 3] = [255, 112, 200];
+/// The name at the panel's start.
+pub(super) const O_BRAND: [u8; 3] = [255, 132, 210];

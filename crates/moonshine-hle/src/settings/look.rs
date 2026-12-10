@@ -1,5 +1,7 @@
-//! The settings menu's new look, as Darner's F1 menu draws it: the whole
-//! picture in a plum gradient, the tabs along the top, the rows of the tab
+//! The settings menu's new look, in Moonshine Build's colours (its logo's):
+//! the whole picture in a gradient from night blue at the top left through
+//! violet to pink at the bottom right, palm fronds in two corners, the
+//! glowing jug beside the title; laid out as Darner's F1 menu: the tabs along the top, the rows of the tab
 //! on the left and what the row picked does on the right. The rows, their
 //! values and what changing them does are the menu's (`super::menu`); this
 //! file says which tab and section a row is in and how it all looks.
@@ -980,16 +982,21 @@ pub(super) fn show(s: &State) -> bool {
 
 type Rgb = (u8, u8, u8);
 
-const PLUM_TL: Rgb = (0x5A, 0x2E, 0x63);
-const PLUM_BL: Rgb = (0x45, 0x24, 0x56);
-const PLUM_TR: Rgb = (0x92, 0x4D, 0x8A);
-const PLUM_BR: Rgb = (0x5B, 0x25, 0x65);
+// The logo's gradient, a little deeper so white text reads over all of it.
+const PLUM_TL: Rgb = (0x1E, 0x34, 0xB8);
+const PLUM_BL: Rgb = (0x7A, 0x30, 0xB0);
+const PLUM_TR: Rgb = (0x5A, 0x3A, 0xC4);
+const PLUM_BR: Rgb = (0xD2, 0x3A, 0x90);
 const WHITE: Rgb = (0xFF, 0xFF, 0xFF);
-const IVORY: Rgb = (0xFB, 0xF3, 0xED);
-const LILAC: Rgb = (0xD5, 0xA2, 0xD4);
-const INK: Rgb = (0x24, 0x00, 0x38);
-const PINK: Rgb = (0xFD, 0x74, 0xAF);
-const DIM: Rgb = (0xB8, 0x9C, 0xC0);
+const IVORY: Rgb = (0xFF, 0xF6, 0xFC);
+const LILAC: Rgb = (0xF4, 0xA6, 0xDC);
+const INK: Rgb = (0x2A, 0x0A, 0x5E);
+const PINK: Rgb = (0xFF, 0x8A, 0xD4);
+const DIM: Rgb = (0xD0, 0xBE, 0xF0);
+/// The palm fronds' shade, over the gradient.
+const FROND: Rgb = (0x2C, 0x12, 0x74);
+/// The letters on the jug.
+const JUG_MARK: Rgb = (0xC4, 0x5C, 0xD6);
 
 const TITLE_FACE: &str = "Bahnschrift SemiBold Condensed";
 const HEAD_FACE: &str = "Bahnschrift SemiBold Condensed";
@@ -1297,6 +1304,130 @@ impl Canvas {
         });
     }
 
+    /// A soft glow: `rgb` over an ellipse, fading out from its middle;
+    /// the picture's alpha is left as it is.
+    fn glow(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, rgb: Rgb, a: f32) {
+        let (w, h) = (self.w, self.h);
+        let px = self.px();
+        for y in ((cy - ry).floor() as i32).max(0)..((cy + ry).ceil() as i32).min(h) {
+            for x in ((cx - rx).floor() as i32).max(0)..((cx + rx).ceil() as i32).min(w) {
+                let r = (((x as f32 + 0.5 - cx) / rx).powi(2) + ((y as f32 + 0.5 - cy) / ry).powi(2)).sqrt();
+                if r < 1.0 {
+                    Self::put(px, w, h, x, y, rgb, a * (1.0 - r).powi(2), false);
+                }
+            }
+        }
+    }
+
+    /// Palm fronds as one silhouette in `rgb` at `a`, the picture's alpha
+    /// left as it is. Each frond is `(base, bend, tip, leaflet length)`:
+    /// a spine bent through `bend`, leaflets on both sides swept back.
+    fn fronds(&mut self, fronds: &[((f32, f32), (f32, f32), (f32, f32), f32)], rgb: Rgb, a: f32) {
+        let (w, h) = (self.w, self.h);
+        let mut mask = vec![0f32; (w.max(0) * h.max(0)) as usize];
+        // A tapered stroke from `p` (radius `r0`) to `q` (radius `r1`) into the mask.
+        let mut stroke = |p: (f32, f32), q: (f32, f32), r0: f32, r1: f32| {
+            let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+            let len2 = (dx * dx + dy * dy).max(1e-6);
+            let r = r0.max(r1);
+            let x0 = ((p.0.min(q.0) - r).floor() as i32 - 1).max(0);
+            let x1 = ((p.0.max(q.0) + r).ceil() as i32 + 1).min(w);
+            let y0 = ((p.1.min(q.1) - r).floor() as i32 - 1).max(0);
+            let y1 = ((p.1.max(q.1) + r).ceil() as i32 + 1).min(h);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let s = (((fx - p.0) * dx + (fy - p.1) * dy) / len2).clamp(0.0, 1.0);
+                    let d = ((fx - p.0 - s * dx).powi(2) + (fy - p.1 - s * dy).powi(2)).sqrt() - (r0 + (r1 - r0) * s);
+                    let cover = (0.5 - d).clamp(0.0, 1.0);
+                    let m = &mut mask[(y * w + x) as usize];
+                    *m = m.max(cover);
+                }
+            }
+        };
+        for &(base, bend, tip, leaf) in fronds {
+            let at = |t: f32| {
+                let u = 1.0 - t;
+                (
+                    u * u * base.0 + 2.0 * u * t * bend.0 + t * t * tip.0,
+                    u * u * base.1 + 2.0 * u * t * bend.1 + t * t * tip.1,
+                )
+            };
+            const STEPS: usize = 24;
+            let spine_r = leaf * 0.06;
+            for i in 0..STEPS {
+                let (t0, t1) = (i as f32 / STEPS as f32, (i + 1) as f32 / STEPS as f32);
+                stroke(at(t0), at(t1), spine_r * (1.0 - t0 * 0.8), spine_r * (1.0 - t1 * 0.8));
+            }
+            for i in 2..STEPS {
+                let t = i as f32 / STEPS as f32;
+                let p = at(t);
+                let q = at((t + 0.02).min(1.0));
+                let (tx, ty) = (q.0 - p.0, q.1 - p.1);
+                let tl = (tx * tx + ty * ty).sqrt().max(1e-6);
+                let (tx, ty) = (tx / tl, ty / tl);
+                // Longest a third of the way out, short at the tip.
+                let len = leaf * (1.0 - ((t - 0.35) / 0.65).abs()).clamp(0.25, 1.0);
+                for side in [-1.0f32, 1.0] {
+                    // Swept toward the tip, out to the side.
+                    let (nx, ny) = (-ty * side, tx * side);
+                    let dir = (nx * 0.62 + tx * 0.78, ny * 0.62 + ty * 0.78);
+                    let end = (p.0 + dir.0 * len, p.1 + dir.1 * len);
+                    stroke(p, end, leaf * 0.11, leaf * 0.015);
+                }
+            }
+        }
+        let px = self.px();
+        for y in 0..h {
+            for x in 0..w {
+                let m = mask[(y * w + x) as usize];
+                if m > 0.0 {
+                    Self::put(px, w, h, x, y, rgb, a * m, false);
+                }
+            }
+        }
+    }
+
+    /// Moonshine Build's jug, as its logo draws it, `hgt` high with its
+    /// top left at `(x, y)`, glowing; `letters` writes the mark on it.
+    fn jug(&mut self, x: f32, y: f32, hgt: f32, letters: Font) {
+        // In the logo's units: the jug spans x 345..680, y 210..810.
+        let s = hgt / 600.0;
+        let at = |lx: f32, ly: f32| (x + (lx - 345.0) * s, y + (ly - 210.0) * s);
+        let (gx, gy) = at(512.0, 520.0);
+        self.glow(gx, gy, 330.0 * s, 420.0 * s, WHITE, 0.55);
+        let rounded = |c: &mut Self, (ax, ay): (f32, f32), (bx, by): (f32, f32), r: f32| {
+            let (cx, cy, hx, hy) = ((ax + bx) / 2.0, (ay + by) / 2.0, (bx - ax) / 2.0 - r, (by - ay) / 2.0 - r);
+            c.shape((ax, ay, bx, by), WHITE, 1.0, true, move |px, py| {
+                let (qx, qy) = ((px - cx).abs() - hx, (py - cy).abs() - hy);
+                (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r
+            });
+        };
+        // Cork, collar, neck.
+        rounded(self, at(470.0, 212.0), at(555.0, 268.0), 6.0 * s);
+        rounded(self, at(452.0, 255.0), at(572.0, 302.0), 10.0 * s);
+        rounded(self, at(468.0, 292.0), at(556.0, 372.0), 4.0 * s);
+        // Shoulders: the top of an ellipse down to the band.
+        let (ex, ey) = at(512.0, 470.0);
+        let (erx, ery) = (168.0 * s, 150.0 * s);
+        let (_, band_top) = at(0.0, 466.0);
+        self.shape((ex - erx, ey - ery, ex + erx, band_top), WHITE, 1.0, true, move |px, py| {
+            let k = ((px - ex) / erx).powi(2) + ((py - ey) / ery).powi(2);
+            let inside = (k.sqrt() - 1.0) * erx.min(ery);
+            inside.max(py - band_top)
+        });
+        // The handle.
+        let (hx, hy) = at(617.0, 352.0);
+        self.ring(hx, hy, 32.0 * s, 22.0 * s, WHITE);
+        // The body, a gap below the shoulders.
+        rounded(self, at(345.0, 478.0), at(680.0, 810.0), 30.0 * s);
+        // The mark.
+        let mark = "xXx";
+        let mw = self.width(mark, letters);
+        let (mx, my) = at(512.0, 625.0);
+        self.text(mx - mw / 2.0, my, mark, letters, JUG_MARK);
+    }
+
     /// A chevron pointing left or right, its middle at `(x, y)`, `h` high.
     fn chevron(&mut self, x: f32, y: f32, h: f32, right: bool, rgb: Rgb) {
         let w = h * 0.45 * if right { 1.0 } else { -1.0 };
@@ -1474,6 +1605,19 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
             }
         }
     }
+    // Palm fronds out of the top right and bottom left corners, as on the logo.
+    {
+        let p = |x: f32, y: f32| (geo.x(x), geo.y(y));
+        let fronds = [
+            (p(2010.0, -60.0), p(1720.0, -10.0), p(1400.0, 150.0), geo.s(95.0)),
+            (p(2010.0, 40.0), p(1830.0, 160.0), p(1700.0, 470.0), geo.s(95.0)),
+            (p(2000.0, 260.0), p(1890.0, 380.0), p(1840.0, 640.0), geo.s(70.0)),
+            (p(-90.0, 1130.0), p(150.0, 870.0), p(470.0, 760.0), geo.s(95.0)),
+            (p(-80.0, 900.0), p(90.0, 760.0), p(300.0, 600.0), geo.s(80.0)),
+            (p(-60.0, 1160.0), p(300.0, 1080.0), p(640.0, 1060.0), geo.s(80.0)),
+        ];
+        c.fronds(&fronds, FROND, 0.5);
+    }
     let line_t = geo.s(1.5).max(1.0);
     let tab_font = (TITLE_FACE, geo.px(27.0), 400);
     let heading_font = (HEAD_FACE, geo.px(35.0), 400);
@@ -1482,7 +1626,8 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     let help_strong = (BODY_FACE, geo.px(25.0), 600);
 
     // The title and the tabs.
-    c.text(geo.x(33.0), geo.y(45.0), &v.title, (TITLE_FACE, geo.px(37.0), 400), WHITE);
+    c.jug(geo.x(38.0), geo.y(12.0), geo.s(54.0), (TITLE_FACE, geo.px(16.0), 700));
+    c.text(geo.x(80.0), geo.y(45.0), &v.title, (TITLE_FACE, geo.px(37.0), 400), WHITE);
     // As Darner's tab bar: a narrow strip over the list's width, each tab a light see-through
     // block as wide as its name, slanted at both sides, the tab shown white with dark letters.
     // What does not fit is hidden, faded out where it begins; the strip slides so the tab shown
@@ -1820,6 +1965,33 @@ mod tests {
     fn look_picture() {
         let Some(path) = std::env::var_os("MOONSHINE_MENU_SHOT") else { return };
         let (w, h, px) = paint(&sample(false), 1920, 1080).unwrap();
+        if path.to_string_lossy().ends_with(".bmp") {
+            // Over a grey backdrop by each pixel's alpha, as over a game.
+            let row = (w as usize * 3).next_multiple_of(4);
+            let size = 54 + row * h as usize;
+            let mut bmp = Vec::with_capacity(size);
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&(size as u32).to_le_bytes());
+            bmp.extend_from_slice(&[0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0]);
+            bmp.extend_from_slice(&(w as i32).to_le_bytes());
+            bmp.extend_from_slice(&(h as i32).to_le_bytes());
+            bmp.extend_from_slice(&[1, 0, 24, 0]);
+            bmp.extend_from_slice(&[0; 24]);
+            for y in (0..h as usize).rev() {
+                let start = bmp.len();
+                for x in 0..w as usize {
+                    let p = px[y * w as usize + x];
+                    let a = f32::from(p[3]) / 255.0;
+                    let back = if (x / 64 + y / 64) % 2 == 0 { 90.0 } else { 120.0 };
+                    for c in [2, 1, 0] {
+                        bmp.push((f32::from(p[c]) * a + back * (1.0 - a)).round() as u8);
+                    }
+                }
+                bmp.resize(start + row, 0);
+            }
+            std::fs::write(path, bmp).unwrap();
+            return;
+        }
         let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
         for p in px {
             ppm.extend_from_slice(&p[..3]);

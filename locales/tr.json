@@ -231,7 +231,7 @@
         "menu.page_about.untested": "Oyun tarafından okunur; bu sistemdeki etkisi bilinmiyor.",
         "menu.status.no_hooks": "Bu sürüm için hook yok: oyun ayarları değiştirilmiyor.",
         "menu.status.this_run": "Bu oturum: {0}.",
-        "menu.title": "Ayarlar",
+        "menu.title": "Moonshine · Ayarlar",
         "menu.value.default": "varsayılan",
         "menu.value.title": "oyun",
         "menu.when.env": "ortam",

@@ -234,7 +234,7 @@
         "menu.page_about.untested": "Lu par le titre ; effet exact sur cet hôte inconnu.",
         "menu.status.no_hooks": "Aucun hook pour cette version : les paramètres du titre ne sont pas modifiés.",
         "menu.status.this_run": "Cette session : {0}.",
-        "menu.title": "Paramètres",
+        "menu.title": "Moonshine · Paramètres",
         "menu.value.default": "défaut",
         "menu.value.title": "titre",
         "menu.when.env": "environnement",
