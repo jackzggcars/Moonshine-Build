@@ -290,7 +290,8 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// (`crate::list::detach_parts`): the waits of a part, then its host
 /// lists. [`release_held`] runs the queue's line as far as the values are
 /// there, now and whenever a submission has run.
-/// `MOONSHINE_ASYNC_SUBMIT`: on unless `0`, `off`, `false` or `no`, and
+/// `MOONSHINE_ASYNC_SUBMIT`: off unless `1`, `on`, `true` or `yes` (two runs
+/// with it on lost the device while loading, cause not yet found), and
 /// only with submissions sent ahead (`crate::host::late`). The title's
 /// submissions are given to their queue as held parts ([`Held::Run`]) and
 /// prepared and sent by a thread of ours ([`submit_worker`]) in the order
@@ -306,13 +307,13 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub(crate) fn async_submit() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let off = std::env::var("MOONSHINE_ASYNC_SUBMIT")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
-        let on = !off && crate::host::late();
+        let asked = std::env::var("MOONSHINE_ASYNC_SUBMIT")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
+        let on = asked && crate::host::late();
         tracing::info!(
             on,
             "queues: the title's submissions are prepared and sent by a thread of ours, the title's call returning at once \
-             (MOONSHINE_ASYNC_SUBMIT=0: off)"
+             (MOONSHINE_ASYNC_SUBMIT=1: on; off by default, being tested)"
         );
         on
     })

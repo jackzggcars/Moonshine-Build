@@ -296,14 +296,15 @@ static QUEUED_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// submission is being made (`Host::heap_send_early`), so the copy queue
 /// runs them while the title still records and the next submission finds
 /// them done instead of waiting for them. `0`: off, the copies go only
-/// ahead of each submission. Default 1024.
+/// ahead of each submission. Off by default while a device loss on loading in the
+/// runs that had it is looked into; 1024 is the size meant.
 fn early_bytes() -> u64 {
     static BYTES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
         let kb = std::env::var("MOONSHINE_HEAP_EARLY_KB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(1024);
+            .unwrap_or(0);
         if kb > 0 {
             tracing::info!(kb, "the fed graphics heap: copies go to the copy queue early, once this many KiB wait (MOONSHINE_HEAP_EARLY_KB=0: off)");
         }

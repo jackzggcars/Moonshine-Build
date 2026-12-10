@@ -1002,7 +1002,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
     let settings = storage.with_file_name("settings.ini");
     let value = |key: &str| moonshine_hle::settings::menu_value(&settings, key);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 22] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 23] = [
         ("controls", "MOONSHINE_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1063,7 +1063,8 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         ("ray_tracing", "MOONSHINE_RT", |v| (v == "off").then_some("off")),
         ("card_times", "MOONSHINE_CARD_TIMES", |v| (v == "1").then_some("1")),
         ("auto_resolution", "MOONSHINE_AUTO_RES", |v| (v == "off").then_some("0")),
-        ("async_submit", "MOONSHINE_ASYNC_SUBMIT", |v| (v == "off").then_some("0")),
+        ("async_submit", "MOONSHINE_ASYNC_SUBMIT", |v| (v == "on").then_some("1")),
+        ("heap_early", "MOONSHINE_HEAP_EARLY_KB", |v| (v == "on").then_some("1024")),
         ("display_mode", "MOONSHINE_DISPLAY_MODE", |v| (v == "borderless").then_some("borderless")),
         ("panel_corner", "MOONSHINE_PANEL_CORNER", |v| match v {
             "top-right" => Some("top-right"),
