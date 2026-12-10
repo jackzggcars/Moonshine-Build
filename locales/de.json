@@ -172,6 +172,8 @@
         "look.start.panel_shown.label": "Angezeigte Anzeige",
         "look.start.panel_small_detail.about": "Frame-Zeit und 1-%-Tiefstwert nach der Bildrate (kleine Anzeige). Wird sofort angewendet.",
         "look.start.panel_small_detail.label": "Frame-Zeit und 1-%-Tiefstwert",
+        "look.start.patch_clzero.about": "The game clears memory with an AMD-only instruction that Intel processors lack, so each clearing loop stops the game with an error Moonshine handles. With this on, those loops are rewritten when the game loads into plain code that does the same, with no error. Only on processors without that instruction. From VODKA. Applies at the next start.",
+        "look.start.patch_clzero.label": "Faster memory clearing on Intel",
         "look.start.perf_overlay.about": "Die Größe der Leistungsanzeige ab dem Start. F9 wechselt im Spiel zwischen klein, mittel, groß und aus.",
         "look.start.perf_overlay.label": "Leistungsanzeige beim Start (F9)",
         "look.start.prompts.about": "Welche Tasten das Spiel zeigt: nach angeschlossenem Controller (auto), Xbox, PlayStation oder Tastatur.",

@@ -169,6 +169,8 @@
         "look.start.panel_shown.label": "Pannello mostrato",
         "look.start.panel_small_detail.about": "Il tempo per frame e l'1% peggiore dopo il frame rate (pannello piccolo). Applicato subito.",
         "look.start.panel_small_detail.label": "Tempo per frame e 1% peggiore",
+        "look.start.patch_clzero.about": "The game clears memory with an AMD-only instruction that Intel processors lack, so each clearing loop stops the game with an error Moonshine handles. With this on, those loops are rewritten when the game loads into plain code that does the same, with no error. Only on processors without that instruction. From VODKA. Applies at the next start.",
+        "look.start.patch_clzero.label": "Faster memory clearing on Intel",
         "look.start.perf_overlay.about": "La dimensione con cui il pannello prestazioni compare fin dall'avvio. Durante il gioco F9 passa tra piccolo, medio, grande e spento.",
         "look.start.perf_overlay.label": "Pannello prestazioni all'avvio (F9)",
         "look.start.prompts.about": "Quali pulsanti mostra il gioco: scelti in base al controller collegato (auto), Xbox, PlayStation o tasti della tastiera.",

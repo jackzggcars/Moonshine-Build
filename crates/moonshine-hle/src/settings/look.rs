@@ -115,7 +115,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("look.section.upscaler", &["upscaler", "scaling_mode", "upscaler_mode", "upscaler_sharpening"]),
             ("look.section.detail", &["taa", "texture_detail", "+graphics_preset"]),
-            ("look.section.perf_tests", &["+short_sleep", "+copies_on_graphics", "+coalesce_sends", "+lower_driver_compiler", "+async_submit", "+heap_early", "+auto_resolution", "+ray_tracing"]),
+            ("look.section.perf_tests", &["+short_sleep", "+patch_clzero", "+copies_on_graphics", "+coalesce_sends", "+lower_driver_compiler", "+async_submit", "+heap_early", "+auto_resolution", "+ray_tracing"]),
         ],
     ),
     (
