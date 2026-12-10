@@ -649,6 +649,136 @@ fn keep_graphics_pipelines() -> bool {
 struct SystemCommit {
     used: u64,
     limit: u64,
+    /// How much the page file can still grow ([`page_file_growth`]).
+    growth: u64,
+}
+
+/// A paging file as `PagingFiles` lists it: its drive (`'?'` for "every
+/// drive, managed by Windows") and its sizes in MB, where given; `0 0` or
+/// none means Windows manages its size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PagingFile {
+    drive: char,
+    max_mb: Option<u64>,
+}
+
+impl PagingFile {
+    fn managed(&self) -> bool {
+        self.max_mb.is_none()
+    }
+}
+
+/// The paging files of `PagingFiles` (`HKLM\...\Memory Management`), one
+/// per line: `?:\pagefile.sys`, `C:\pagefile.sys 0 0`,
+/// `C:\pagefile.sys 16384 32768`.
+fn parse_paging_files(lines: &str) -> Vec<PagingFile> {
+    lines
+        .split(['\0', '\n'])
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let path = words.next()?;
+            let drive = path.chars().next()?.to_ascii_uppercase();
+            if !path.get(1..2).is_some_and(|c| c == ":") {
+                return None;
+            }
+            let sizes: Vec<u64> = words.filter_map(|w| w.parse().ok()).collect();
+            let max_mb = match sizes.as_slice() {
+                [_, max, ..] if *max > 0 => Some(*max),
+                _ => None,
+            };
+            Some(PagingFile { drive, max_mb })
+        })
+        .collect()
+}
+
+/// How far the page files can still grow past `current` bytes: to their
+/// set maximum where one is set, and where Windows manages the size to
+/// three times the RAM (`physical`) or 4 GiB if more, no more than an
+/// eighth of the drive. Never past the drive's free space less 8 GiB.
+fn page_file_room(files: &[PagingFile], current: u64, physical: u64, drive_total: u64, drive_free: u64) -> u64 {
+    const GIB: u64 = 1 << 30;
+    let max: u64 = files
+        .iter()
+        .map(|f| match f.max_mb {
+            Some(mb) => mb << 20,
+            None => (3 * physical).max(4 * GIB).min(drive_total / 8),
+        })
+        .sum();
+    max.saturating_sub(current).min(drive_free.saturating_sub(8 * GIB))
+}
+
+/// [`page_file_room`] for this PC, read from the registry and the system
+/// drive at most every 30 s. `current`: the page files' size now (the
+/// commit limit less the RAM).
+fn page_file_growth(current: u64, physical: u64) -> u64 {
+    static LAST: Mutex<Option<(Instant, Vec<PagingFile>, u64, u64)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_ref().is_none_or(|(at, ..)| at.elapsed() >= COMMIT_SAMPLE_INTERVAL) {
+        let files = paging_files();
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let drive = files
+            .iter()
+            .find(|f| f.drive != '?')
+            .map_or(system, |f| format!("{}:", f.drive));
+        let (total, free) = drive_space(&drive).unwrap_or((0, 0));
+        let first = last.is_none();
+        *last = Some((Instant::now(), files.clone(), total, free));
+        if first {
+            let room = page_file_room(&files, current, physical, total, free);
+            tracing::info!(
+                page_files = ?files,
+                managed_by_windows = files.iter().any(PagingFile::managed),
+                current_mib = current >> 20,
+                can_grow_mib = room >> 20,
+                drive = %drive,
+                drive_free_gib = free >> 30,
+                "commit: the page file's room to grow counts as commit headroom"
+            );
+        }
+    }
+    let (_, files, total, free) = last.as_ref().expect("set above");
+    page_file_room(files, current, physical, *total, *free)
+}
+
+/// `PagingFiles` from the registry, empty where it cannot be read.
+fn paging_files() -> Vec<PagingFile> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_MULTI_SZ, RegGetValueW};
+    let key: Vec<u16> =
+        "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\0".encode_utf16().collect();
+    let value: Vec<u16> = "PagingFiles\0".encode_utf16().collect();
+    let mut buffer = vec![0u16; 2048];
+    let mut bytes = (buffer.len() * 2) as u32;
+    // SAFETY: the key and value names end in NUL; `buffer` is writable for
+    // `bytes` bytes, which the call sets to what it wrote.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_MULTI_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != 0 {
+        return Vec::new();
+    }
+    buffer.truncate((bytes as usize / 2).min(buffer.len()));
+    parse_paging_files(&String::from_utf16_lossy(&buffer))
+}
+
+/// The size and free space of `drive` (`C:`), in bytes.
+fn drive_space(drive: &str) -> Option<(u64, u64)> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(dir: *const u16, free_to_caller: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
+    }
+    let root: Vec<u16> = format!("{drive}\\\0").encode_utf16().collect();
+    let (mut free, mut total, mut total_free) = (0u64, 0u64, 0u64);
+    // SAFETY: `root` ends in NUL and the three outputs are writable.
+    let ok = unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut total, &mut total_free) };
+    (ok != 0).then_some((total, free))
 }
 
 impl SystemCommit {
@@ -663,14 +793,25 @@ impl SystemCommit {
         if unsafe { K32GetPerformanceInfo(&mut info, size) } == 0 || info.PageSize == 0 || info.CommitLimit == 0 {
             return None;
         }
+        let page = info.PageSize as u64;
+        let limit = (info.CommitLimit as u64).saturating_mul(page);
+        let physical = (info.PhysicalTotal as u64).saturating_mul(page);
         Some(Self {
-            used: (info.CommitTotal as u64).saturating_mul(info.PageSize as u64),
-            limit: (info.CommitLimit as u64).saturating_mul(info.PageSize as u64),
+            used: (info.CommitTotal as u64).saturating_mul(page),
+            limit,
+            growth: page_file_growth(limit.saturating_sub(physical), physical),
         })
     }
 
+    /// What is left before the commit limit, counting what the page file
+    /// can still grow by ([`page_file_growth`]): a page file Windows
+    /// manages grows when the commit charge nears its current size, so its
+    /// current size alone is not the limit. One 16 GB PC with a managed
+    /// 14.8 GB page file (4.4 GB of it ever used) showed 3.6 GB left, and
+    /// retention of drawn pipelines paused for nothing: 1652 were made at
+    /// their draws, 59 s blocked.
     fn headroom(&self) -> u64 {
-        self.limit.saturating_sub(self.used)
+        self.limit.saturating_add(self.growth).saturating_sub(self.used)
     }
 
     fn report(&self, threshold: u64, phase: &str) {
@@ -2839,10 +2980,46 @@ mod tests {
 
     #[test]
     fn commit_headroom_saturates_at_zero() {
-        let commit = SystemCommit { used: 60 << 30, limit: 64 << 30 };
+        let commit = SystemCommit { used: 60 << 30, limit: 64 << 30, growth: 0 };
         assert_eq!(commit.headroom(), 4 << 30);
         let over_limit = SystemCommit { used: 65 << 30, ..commit };
         assert_eq!(over_limit.headroom(), 0);
+        // A page file that can grow adds its room.
+        let growing = SystemCommit { growth: 8 << 30, ..commit };
+        assert_eq!(growing.headroom(), 12 << 30);
+    }
+
+    #[test]
+    fn paging_files_are_read_as_windows_lists_them() {
+        let managed = PagingFile { drive: '?', max_mb: None };
+        assert_eq!(parse_paging_files("?:\\pagefile.sys\0"), [managed]);
+        assert_eq!(parse_paging_files("C:\\pagefile.sys 0 0"), [PagingFile { drive: 'C', max_mb: None }]);
+        assert_eq!(parse_paging_files("c:\\pagefile.sys"), [PagingFile { drive: 'C', max_mb: None }]);
+        assert_eq!(
+            parse_paging_files("C:\\pagefile.sys 16384 32768\0D:\\pagefile.sys 0 0\0\0"),
+            [PagingFile { drive: 'C', max_mb: Some(32768) }, PagingFile { drive: 'D', max_mb: None }]
+        );
+        assert!(parse_paging_files("").is_empty());
+        assert!(parse_paging_files("junk").is_empty());
+    }
+
+    #[test]
+    fn page_file_room_follows_windows_limits() {
+        const GIB: u64 = 1 << 30;
+        let managed = [PagingFile { drive: '?', max_mb: None }];
+        // 16 GB of RAM, a 1 TB drive with 180 GB free, a 14.8 GB page file:
+        // it may grow to 48 GB.
+        assert_eq!(page_file_room(&managed, 15 * GIB, 16 * GIB, 1000 * GIB, 180 * GIB), 33 * GIB);
+        // Never past the free space less 8 GiB.
+        assert_eq!(page_file_room(&managed, 15 * GIB, 16 * GIB, 1000 * GIB, 20 * GIB), 12 * GIB);
+        // No more than an eighth of the drive.
+        assert_eq!(page_file_room(&managed, 15 * GIB, 16 * GIB, 256 * GIB, 200 * GIB), 17 * GIB);
+        // A set maximum.
+        let custom = [PagingFile { drive: 'C', max_mb: Some(24 * 1024) }];
+        assert_eq!(page_file_room(&custom, 16 * GIB, 16 * GIB, 1000 * GIB, 180 * GIB), 8 * GIB);
+        // No page file, or one at its maximum: no room.
+        assert_eq!(page_file_room(&[], 0, 16 * GIB, 1000 * GIB, 180 * GIB), 0);
+        assert_eq!(page_file_room(&custom, 24 * GIB, 16 * GIB, 1000 * GIB, 180 * GIB), 0);
     }
 
     #[test]
