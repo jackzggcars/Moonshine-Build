@@ -113,6 +113,9 @@ use crate::sparse::{Class, Span, Sparse};
 /// default [`POOL_MB`]. The triangles alive are not known before a run counts them; the report
 /// says the pool's most used.
 fn pool_bytes() -> u64 {
+    if off() {
+        return 1 << 20;
+    }
     let mb = std::env::var("MOONSHINE_RT_POSITIONS_MB")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
@@ -194,6 +197,39 @@ unsafe impl Sync for Ready {}
 
 static READY: OnceLock<Option<Ready>> = OnceLock::new();
 
+/// `MOONSHINE_RT=off` (or `ray_tracing = off` in the menu's file): the
+/// title's rays trace against an empty top level, so its ray-traced
+/// shadows, reflections and lighting find nothing and fall back to what
+/// they draw without hits, and no structure is built, rehydrated or copied
+/// on the card. Every binding stays valid: the title is told small sizes
+/// and given the empty structure where it asks for one (from VODKA, GPL-3.0).
+fn off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| {
+        let value = std::env::var("MOONSHINE_RT").unwrap_or_default();
+        let off = parse_off(&value);
+        if off {
+            tracing::info!("host ray tracing: MOONSHINE_RT=off, rays trace against an empty structure and none are built");
+        } else if !value.trim().is_empty() && !matches!(value.trim().to_ascii_lowercase().as_str(), "on" | "hardware") {
+            tracing::warn!(value, "host ray tracing: MOONSHINE_RT is not off, on or hardware; it stays on");
+        }
+        off
+    })
+}
+
+/// Whether a `MOONSHINE_RT` value turns host ray tracing off.
+fn parse_off(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no")
+}
+
+/// The size the title is told for a structure and its scratch while
+/// [`off`]: the smallest a structure's address may be aligned to.
+const OFF_SIZE: u64 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT as u64;
+
+/// Post-build slots answered while [`off`]: the title copies their size
+/// back ([`size_copied`]).
+static OFF_SLOTS: Mutex<std::collections::BTreeSet<u64>> = Mutex::new(std::collections::BTreeSet::new());
+
 /// [`Ready`], made at the first ask (from a builder hook, the prebuild's or the structure
 /// memory's detour: no lock of the layer is held there, and making it runs a list of ours);
 /// `None` without the builder's hooks or below ray-tracing tier 1.1.
@@ -241,7 +277,9 @@ fn make_ready() -> Option<Ready> {
         );
         return None;
     };
-    tracing::info!(mb = size >> 20, "host ray tracing: on, the triangles' positions are copied into a pool");
+    if !off() {
+        tracing::info!(mb = size >> 20, "host ray tracing: on, the triangles' positions are copied into a pool");
+    }
     let dwords = COUNTS_DWORDS;
     let (counts, data) = host.shared_buffer(crate::hostmem::Pool::RayTracing, u64::from(dwords) * 4)?;
     crate::host::name(&counts, || "host ray tracing counts".into());
@@ -276,7 +314,11 @@ fn make_copies(device: &ID3D12Device, size: u64) -> Option<Copies> {
     let copy = pass(device, "copies of positions", COPY, &COPY_ROOT)?;
     let instances = pass(device, "instances with their copies", INSTANCES, &INSTANCES_ROOT)?;
     const WHAT: &str = "ray tracing positions' pool";
-    let sparse = Sparse::new(size, POOL_CHUNK, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Class::Positions);
+    let sparse = if off() {
+        None
+    } else {
+        Sparse::new(size, POOL_CHUNK, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Class::Positions)
+    };
     let pool = match &sparse {
         Some(s) => {
             crate::host::note_buffer(WHAT, s.resource(), size);
@@ -914,6 +956,11 @@ static SLOTS: Mutex<BTreeMap<u64, (Arc<PostBuild>, usize)>> = Mutex::new(BTreeMa
 pub(crate) fn size_copied(l: &HostList, to: usize, from: usize, len: u64) -> bool {
     if len != 8 {
         return false;
+    }
+    if off() && OFF_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).contains(&(from as u64)) {
+        l.defer_write(to as *mut u8, crate::queue::Written::Value(OFF_SIZE), 8);
+        C[C_POST_GIVEN].fetch_add(1, Ordering::Relaxed);
+        return true;
     }
     let Some((post, at)) = SLOTS.lock().unwrap_or_else(|e| e.into_inner()).get(&(from as u64)).cloned() else {
         return false;
@@ -2062,9 +2109,14 @@ struct Job {
 /// where no lock of the layer is held: the arena's entries take a lock of the title's), with
 /// the scratch the title gave it ([`title_scratch`]).
 pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
+    let count = u64::from(count.min(4096));
+    if off() {
+        ready();
+        answer_off(list, count, descs as u64);
+        return;
+    }
     let Some(ready) = ready() else { return };
     C[C_CALL_BUILDS].fetch_add(1, Ordering::Relaxed);
-    let count = u64::from(count.min(4096));
     // Every description's scratch address (+0x28): each build's range ends where the next of
     // the call begins.
     let scratches: Vec<u64> = (0..count).map(|i| read::<u64>(descs as u64 + i * 80 + 0x28).unwrap_or(0)).collect();
@@ -2175,10 +2227,46 @@ fn post_asks(d: u64) -> Vec<u64> {
     asks
 }
 
+/// While [`off`]: the build's compacted-size asks are answered with [`OFF_SIZE`] when the
+/// list has run, and nothing is built.
+fn answer_off(list: usize, count: u64, descs: u64) {
+    let asks: Vec<u64> = (0..count)
+        .map(|i| descs + i * 80)
+        .filter(|&d| read::<u64>(d).is_some_and(|dest| dest != 0))
+        .flat_map(post_asks)
+        .collect();
+    if asks.is_empty() {
+        return;
+    }
+    let done = crate::list::with_recording(list as crate::object::This, |l, _| {
+        for dest in asks {
+            if crate::pieces::holds(dest, 8) {
+                crate::pieces::refused(crate::pieces::Refused::PostBuild, dest, 8);
+                continue;
+            }
+            if !crate::regions::owned(dest as usize, 8) {
+                C[C_POST_NO_COPY].fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            crate::bufobj::destination(dest as usize, 8);
+            l.defer_write(dest as *mut u8, crate::queue::Written::Value(OFF_SIZE), 8);
+            OFF_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).insert(dest);
+            C[C_POST_GIVEN].fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    if done.is_none() {
+        C[C_NO_LIST].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// In place of the DLL's `RehydrateRaytracingAccelerationStructureBatched2X(list, count, descs,
 /// cpu)`: full builds from the descriptions' inputs. Diagnostics builds also count the opaque
 /// bits of the dehydrated leaves against the geometries' flags ([`leaf_flags`]).
 pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const u64) {
+    if off() {
+        ready();
+        return;
+    }
     let Some(ready) = ready() else { return };
     C[C_CALL_REHYDRATES].fetch_add(1, Ordering::Relaxed);
     #[cfg(not(feature = "diagnostics"))]
@@ -2215,6 +2303,10 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
 /// copy is a clone, counted by why. The copy is made at its destination, in its block, when
 /// its size fits the range the title gave it ([`placed`]).
 pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
+    if off() {
+        ready();
+        return;
+    }
     let Some(ready) = ready() else { return };
     const COMPACT: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT.0 as u32;
     C[C_CALL_COPIES].fetch_add(1, Ordering::Relaxed);
@@ -2629,6 +2721,27 @@ fn describe(g: u64, stand_in: u64) -> Result<Described, Refusal> {
     Ok(Described { desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap })
 }
 
+/// The build flags the host asks for: the top level, and bottom levels the title will not
+/// update in place, prefer fast tracing over a fast build (`MOONSHINE_RT_FAST_TRACE=0` keeps the
+/// title's own). The traces outnumber the builds: many rays a frame against one top level
+/// (from VODKA, GPL-3.0). Sizing and building both come here, so they agree.
+fn fast_trace_flags(top: bool, flags: u32) -> u32 {
+    static ON: OnceLock<bool> = OnceLock::new();
+    let on = *ON.get_or_init(|| !std::env::var("MOONSHINE_RT_FAST_TRACE").is_ok_and(|v| matches!(v.trim(), "0" | "off")));
+    fast_trace_flags_with(on, top, flags)
+}
+
+fn fast_trace_flags_with(on: bool, top: bool, flags: u32) -> u32 {
+    let allow_update = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0 as u32;
+    if on && (top || flags & allow_update == 0) {
+        let fast_build = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
+        let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+        (flags & !fast_build) | fast_trace
+    } else {
+        flags
+    }
+}
+
 /// D3D12 inputs of a structure: `count` instances at `instances` for a top level, `geometries`
 /// for a bottom level. The prebuild and the build make theirs here.
 fn host_inputs(
@@ -2644,7 +2757,7 @@ fn host_inputs(
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
         },
-        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(flags as i32),
+        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(fast_trace_flags(top, flags) as i32),
         NumDescs: if top { count } else { geometries.len() as u32 },
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         Anonymous: if top {
@@ -2664,6 +2777,12 @@ fn host_inputs(
 /// description (the console's, of a dehydrated structure) is null at every call the title
 /// makes; one that is not is said once, counted and not read.
 pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
+    if off() {
+        // The empty structure is made before the title makes views of one; the title still
+        // needs a nonzero size for a structure and both its scratches.
+        ready();
+        return Some(if inputs == 0 { [0; 3] } else { [OFF_SIZE; 3] });
+    }
     let Some(ready) = ready() else {
         C[C_PREBUILD_CONSOLE].fetch_add(1, Ordering::Relaxed);
         return None;
@@ -5232,5 +5351,34 @@ mod live_parts_tests {
         let blob = code.expect("compiled DXBC blob");
         // SAFETY: valid COM blob returned by D3DCompile.
         assert!(unsafe { blob.GetBufferSize() } > 0);
+    }
+}
+
+#[cfg(test)]
+mod off_and_fast_trace_tests {
+    use super::*;
+
+    #[test]
+    fn rt_off_words() {
+        for v in ["off", " OFF ", "0", "false", "no"] {
+            assert!(parse_off(v), "{v}");
+        }
+        for v in ["", "on", "hardware", "1", "maybe"] {
+            assert!(!parse_off(v), "{v}");
+        }
+    }
+
+    #[test]
+    fn fast_trace_replaces_fast_build_except_on_updatable_bottom_levels() {
+        let update = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0 as u32;
+        let fast_build = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
+        let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+        // Top levels and static bottom levels trace fast.
+        assert_eq!(fast_trace_flags_with(true, true, fast_build | update), fast_trace | update);
+        assert_eq!(fast_trace_flags_with(true, false, fast_build), fast_trace);
+        // A bottom level the title updates in place keeps its own flags.
+        assert_eq!(fast_trace_flags_with(true, false, fast_build | update), fast_build | update);
+        // Off: the title's own.
+        assert_eq!(fast_trace_flags_with(false, true, fast_build), fast_build);
     }
 }

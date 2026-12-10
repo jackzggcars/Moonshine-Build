@@ -1002,7 +1002,7 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
     let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
     let settings = storage.with_file_name("settings.ini");
     let value = |key: &str| moonshine_hle::settings::menu_value(&settings, key);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 18] = [
+    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 20] = [
         ("controls", "MOONSHINE_CONTROLS", |v| match v {
             "mnk" => Some("mnk"),
             "pad" => Some("pad"),
@@ -1058,6 +1058,10 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         }),
         ("advisor", "MOONSHINE_NO_ADVISOR", |v| (v == "0").then_some("1")),
         ("stretch", "MOONSHINE_STRETCH", |v| (v == "1").then_some("1")),
+        // Ray tracing off (`crate` moonshine-gpu `rt::off`) and the card's time by what ran
+        // (`cardzones`): one line in the menu's file each, for launchers that set no variables.
+        ("ray_tracing", "MOONSHINE_RT", |v| (v == "off").then_some("off")),
+        ("card_times", "MOONSHINE_CARD_TIMES", |v| (v == "1").then_some("1")),
         ("display_mode", "MOONSHINE_DISPLAY_MODE", |v| (v == "borderless").then_some("borderless")),
         ("panel_corner", "MOONSHINE_PANEL_CORNER", |v| match v {
             "top-right" => Some("top-right"),
