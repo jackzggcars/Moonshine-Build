@@ -224,6 +224,14 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
 /// earlier parts (cut at its value writes and waits), then its current
 /// one. For a submission that runs them at once, which takes only lists
 /// without waits.
+/// Whether the title's list `this` has recorded a wait for earlier work (a pipeline sync)
+/// since its last reset: a split submission keeps it in its first group
+/// (`crate::host::sendprep`), where it orders the rest behind the other queue.
+pub(crate) fn has_setup_sync(this: This) -> bool {
+    // SAFETY: the submitter passes a closed title list or null.
+    !this.is_null() && unsafe { &*this.cast::<List>() }.syncs.load(std::sync::atomic::Ordering::Relaxed) != 0
+}
+
 pub(crate) fn host_lists_of<'a>(this: This) -> Vec<&'a crate::host::HostList> {
     if this.is_null() {
         return Vec::new();

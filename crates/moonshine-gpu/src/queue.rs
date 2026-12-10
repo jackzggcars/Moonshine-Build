@@ -313,11 +313,16 @@ fn submit_cut(this: This, lists: &[This]) {
         )
     });
     if first > 0 && crate::host::late() {
-        // Sent to the card and not waited for: their host sides are taken
-        // from the title's lists (which it may reset before they have run)
-        // and come back, with their tables' slots, when they are settled.
-        let (taken, order) = crate::list::detach(&lists[..first]);
-        host.execute_late(taken, order, crate::queues::for_kind(queue(this).kind), [0; 2]);
+        // A large submission goes in up to three groups, each sent to the
+        // card as soon as it is prepared, so the card starts on the first
+        // while the rest are prepared (`crate::host::sendprep`).
+        if !crate::host::sendprep::execute(host, &lists[..first], crate::queues::for_kind(queue(this).kind)) {
+            // Sent to the card and not waited for: their host sides are taken
+            // from the title's lists (which it may reset before they have run)
+            // and come back, with their tables' slots, when they are settled.
+            let (taken, order) = crate::list::detach(&lists[..first]);
+            host.execute_late(taken, order, crate::queues::for_kind(queue(this).kind), [0; 2]);
+        }
     } else if first > 0 {
         let now: Vec<_> = lists[..first]
             .iter()
