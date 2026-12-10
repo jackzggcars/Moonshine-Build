@@ -69,20 +69,23 @@ fn chunk() -> usize {
 /// more share the last.
 const MOST_THREADS: usize = 32;
 
-/// What `MOONSHINE_DEFER_LISTS` asks: `Some(auto)` for `1`/`on`/`true`/`yes`
-/// (`false`) or `auto` (`true`); `None` (the default) for anything else.
+/// What `MOONSHINE_DEFER_LISTS` asks: `None` (off) for `0`/`off`/`false`/`no`,
+/// `Some(true)` for `auto`, `Some(false)` (on, the default) for anything else.
 fn asked_mode() -> Option<bool> {
-    match std::env::var("MOONSHINE_DEFER_LISTS").ok().map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("1" | "on" | "true" | "yes") => Some(false),
+    mode_of(std::env::var("MOONSHINE_DEFER_LISTS").ok().as_deref())
+}
+
+fn mode_of(value: Option<&str>) -> Option<bool> {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => None,
         Some("auto") => Some(true),
-        _ => None,
+        _ => Some(false),
     }
 }
 
-/// Whether list calls are only written down (`MOONSHINE_DEFER_LISTS=on` or
-/// `auto`, with a host device). Off by default here (in VODKA, where this
-/// comes from, on: +6.8% frames a second at a heavy spot on a six-core
-/// processor). Read once: lists made before stay as they were made.
+/// Whether list calls are only written down (with a host device): on by
+/// default, as in VODKA, where this comes from (+6.8% frames a second at a
+/// heavy spot on a six-core processor); `MOONSHINE_DEFER_LISTS=0` turns it off. Read once: lists made before stay as they were made.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -1522,6 +1525,23 @@ const MINE: [(usize, *const ()); 56] = [
     (73, super::ignored_state as *const ()),
     (124, super::ignored_state as *const ()),
 ];
+
+#[cfg(test)]
+mod switch_tests {
+    use super::mode_of;
+
+    /// On unless turned off; `auto` lets the threads be chosen.
+    #[test]
+    fn on_by_default_off_when_asked() {
+        for on in [None, Some(""), Some("1"), Some("on"), Some("yes"), Some("nonsense")] {
+            assert_eq!(mode_of(on), Some(false), "{on:?}");
+        }
+        for off in ["0", "off", " OFF ", "false", "no"] {
+            assert_eq!(mode_of(Some(off)), None, "{off}");
+        }
+        assert_eq!(mode_of(Some("Auto")), Some(true));
+    }
+}
 
 #[cfg(test)]
 mod pool_tests {

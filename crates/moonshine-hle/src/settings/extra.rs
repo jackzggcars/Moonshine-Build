@@ -172,9 +172,15 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("MOONSHINE_PATCH_CLZERO"),
     },
     Start {
+        key: "mip_bias",
+        store: Store::Menu,
+        values: &[("off", "menu.choice.off"), ("auto-soft", "look.start.mip_bias.soft"), ("auto", "look.start.mip_bias.strong")],
+        first: Some("MOONSHINE_MIP_BIAS"),
+    },
+    Start {
         key: "defer_lists",
         store: Store::Menu,
-        values: &[("off", "menu.choice.off"), ("on", "menu.choice.on"), ("auto", "menu.choice.auto")],
+        values: &[("on", "menu.choice.on"), ("off", "menu.choice.off"), ("auto", "menu.choice.auto")],
         first: Some("MOONSHINE_DEFER_LISTS"),
     },
     Start {

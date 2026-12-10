@@ -25,8 +25,8 @@
 //!
 //! `MOONSHINE_AUTO_RES=0` (or `auto_resolution = off` in the menu's file)
 //! turns it off; `MOONSHINE_AUTO_RES_FLOOR` (a part of the output's size,
-//! 0.333 to 1) is the least render size it goes to, ultra performance by
-//! default.
+//! 0.333 to 1) is the least render size it goes to, performance (0.5) by
+//! default ([`DEFAULT_FLOOR`]).
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -35,6 +35,15 @@ use std::sync::{Mutex, OnceLock};
 /// (native, ultra quality, quality, balanced, performance, ultra
 /// performance).
 const LADDER: [f64; 6] = [1.0, 0.77, 2.0 / 3.0, 0.58, 0.5, 1.0 / 3.0];
+
+/// The rung it steps down to at most unless `MOONSHINE_AUTO_RES_FLOOR` says
+/// otherwise: performance (0.5). Ultra performance renders a 1080p output
+/// at 640x368, too soft to be worth it; and the card's busy share it goes
+/// by counts the card waiting for the processor's submissions as busy, so a
+/// title held back by the processor looked card-bound and stepped down to it
+/// mid-game, never to come back (a run at 0.333 stayed 80 to 94% 'busy',
+/// as at 0.5).
+const DEFAULT_FLOOR: usize = 4;
 
 /// Seconds under the cap, the card the limit, before a step down.
 const DOWN_AFTER: usize = 4;
@@ -226,7 +235,7 @@ fn floor() -> usize {
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())
             .filter(|v| (0.33..=1.0).contains(v))
-            .map_or(LADDER.len() - 1, rung_of)
+            .map_or(DEFAULT_FLOOR, rung_of)
     })
 }
 
@@ -285,6 +294,18 @@ mod tests {
 
     fn sec(fps: f64, busy: f64) -> Second {
         Second { fps, busy, draws: 5000.0 }
+    }
+
+    /// Unasked, it steps down to performance at most, never ultra performance:
+    /// from performance, a slow, 'busy' stretch changes nothing.
+    #[test]
+    fn the_default_floor_is_performance() {
+        assert_eq!(LADDER[DEFAULT_FLOOR], 0.5);
+        let mut s = State::new(0.5);
+        for _ in 0..30 {
+            assert_eq!(s.take(sec(24.0, 95.0), 30.0, DEFAULT_FLOOR.max(s.top)), None);
+        }
+        assert_eq!(LADDER[s.rung], 0.5);
     }
 
     #[test]
