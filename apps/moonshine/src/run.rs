@@ -1063,7 +1063,11 @@ pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Opti
         ("ray_tracing", "MOONSHINE_RT", |v| (v == "off").then_some("off")),
         ("card_times", "MOONSHINE_CARD_TIMES", |v| (v == "1").then_some("1")),
         ("auto_resolution", "MOONSHINE_AUTO_RES", |v| (v == "off").then_some("0")),
-        ("async_submit", "MOONSHINE_ASYNC_SUBMIT", |v| (v == "on").then_some("1")),
+        ("async_submit", "MOONSHINE_ASYNC_SUBMIT", |v| match v {
+            "on" => Some("1"),
+            "off" => Some("0"),
+            _ => None,
+        }),
         ("heap_early", "MOONSHINE_HEAP_EARLY_KB", |v| (v == "on").then_some("1024")),
         ("short_sleep", "MOONSHINE_SHORT_SLEEP_US", |v| (v == "off").then_some("0")),
         ("patch_clzero", "MOONSHINE_PATCH_CLZERO", |v| (v == "off").then_some("0")),

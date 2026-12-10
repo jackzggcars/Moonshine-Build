@@ -132,7 +132,7 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "async_submit",
         store: Store::Menu,
-        values: &[("off", "menu.choice.off"), ("on", "menu.choice.on")],
+        values: &[("play", "look.start.async_submit.play"), ("on", "menu.choice.on"), ("off", "menu.choice.off")],
         first: Some("MOONSHINE_ASYNC_SUBMIT"),
     },
     Start {
@@ -354,7 +354,7 @@ pub(super) fn current(s: &State, i: usize) -> usize {
     }
     let o = &STARTS[i];
     if o.key == "async_submit" {
-        return usize::from(moonshine_gpu::queue::async_submit_on());
+        return moonshine_gpu::queue::async_submit_mode();
     }
     if o.key == "heap_early" {
         return usize::from(moonshine_gpu::heapfeed::early_on());
@@ -420,7 +420,7 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         // does not come back at the next start.
         let on = value == "on";
         if o.key == "async_submit" {
-            moonshine_gpu::queue::set_async_submit(on);
+            moonshine_gpu::queue::set_async_submit(to);
         } else if o.key == "copies_on_graphics" {
             moonshine_gpu::set_copies_on_graphics(on);
         } else if o.key == "coalesce_sends" {

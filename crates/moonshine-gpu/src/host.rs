@@ -15350,6 +15350,7 @@ impl Meter {
         crate::nullviews::line(frames);
         let busy = card_clock_line(frames, ms);
         crate::autores::second(frames / elapsed.as_secs_f64().max(1e-3), busy, draws);
+        crate::queue::play_second(draws, elapsed.as_secs_f64());
         self.headline.add(
             elapsed.as_secs_f64(),
             frames,

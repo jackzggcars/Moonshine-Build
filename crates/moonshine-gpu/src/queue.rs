@@ -290,9 +290,10 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// (`crate::list::detach_parts`): the waits of a part, then its host
 /// lists. [`release_held`] runs the queue's line as far as the values are
 /// there, now and whenever a submission has run.
-/// `MOONSHINE_ASYNC_SUBMIT`: off unless `1`, `on`, `true` or `yes` (two runs
-/// with it on lost the device while loading, cause not yet found), and
-/// only with submissions sent ahead (`crate::host::late`). The title's
+/// `MOONSHINE_ASYNC_SUBMIT`: `1`/`on`/`true`/`yes` always, `0`/`off`/`false`/`no`
+/// never, and by default (`play`) only in play ([`play_second`]): two runs
+/// with it on from the start lost the device while loading, cause not yet
+/// found. Only with submissions sent ahead (`crate::host::late`). The title's
 /// submissions are given to their queue as held parts ([`Held::Run`]) and
 /// prepared and sent by a thread of ours ([`submit_worker`]) in the order
 /// given, behind the queue's waits and ahead of its signals, as a queue
@@ -305,30 +306,97 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// submission reads may be taken from title memory any time before its
 /// fence is reached, as it is here.
 pub(crate) fn async_submit() -> bool {
-    match ASYNC.load(Ordering::Relaxed) {
+    match async_mode() {
         ASYNC_OFF => false,
         ASYNC_ON => crate::host::late(),
-        _ => {
-            let on = {
-        let asked = std::env::var("MOONSHINE_ASYNC_SUBMIT")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
-        let on = asked && crate::host::late();
-        tracing::info!(
-            on,
-            "queues: the title's submissions are prepared and sent by a thread of ours, the title's call returning at once \
-             (MOONSHINE_ASYNC_SUBMIT=1: on; off by default, being tested)"
-        );
-                on
-            };
-            let _ = ASYNC.compare_exchange(ASYNC_UNREAD, if on { ASYNC_ON } else { ASYNC_OFF }, Ordering::Relaxed, Ordering::Relaxed);
-            on
-        }
+        _ => PLAYING.load(Ordering::Relaxed) && crate::host::late(),
     }
 }
 
-/// Whether [`async_submit`] is on now (the menu shows it).
-pub fn async_submit_on() -> bool {
-    async_submit()
+/// [`async_submit`]'s mode: [`ASYNC_PLAY`], [`ASYNC_ON`] or [`ASYNC_OFF`]
+/// (`MOONSHINE_ASYNC_SUBMIT` at the first read, then the menu's).
+fn async_mode() -> u8 {
+    let mode = ASYNC.load(Ordering::Relaxed);
+    if mode != ASYNC_UNREAD {
+        return mode;
+    }
+    let asked = async_mode_of(std::env::var("MOONSHINE_ASYNC_SUBMIT").ok().as_deref());
+    tracing::info!(
+        mode = ["", "off", "on", "in play"][usize::from(asked)],
+        late = crate::host::late(),
+        "queues: the title's submissions are prepared and sent by a thread of ours, the title's call returning at once \
+         (MOONSHINE_ASYNC_SUBMIT=1: always; 0: never; by default only in play, not while loading)"
+    );
+    let _ = ASYNC.compare_exchange(ASYNC_UNREAD, asked, Ordering::Relaxed, Ordering::Relaxed);
+    ASYNC.load(Ordering::Relaxed)
+}
+
+fn async_mode_of(value: Option<&str>) -> u8 {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "on" | "true" | "yes") => ASYNC_ON,
+        Some("0" | "off" | "false" | "no") => ASYNC_OFF,
+        _ => ASYNC_PLAY,
+    }
+}
+
+/// With [`ASYNC_PLAY`]: the title is in play now ([`play_second`]).
+static PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Seconds in a row of play so far, in milliseconds ([`play_second`]).
+static PLAY_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Draws a frame from which a stretch counts as play (a menu or a loading
+/// screen draws tens; the city thousands).
+const PLAY_DRAWS: f64 = 1000.0;
+/// Under this many draws a frame: a load or a menu, never play.
+const LOAD_DRAWS: f64 = 300.0;
+/// Play this long in a row before submissions go to our thread.
+const PLAY_AFTER_MS: u64 = 10_000;
+
+/// Whether `secs` more of frames with `draws` a frame, after `so_far_ms` of
+/// play in a row, make play (`in_world`: the title's render phases are built
+/// and settled, its menu's hold over); and the play in a row after them.
+fn play_step(so_far_ms: u64, draws: f64, secs: f64, in_world: bool) -> (bool, u64) {
+    if !in_world || draws < LOAD_DRAWS {
+        return (false, 0);
+    }
+    let ms = if draws >= PLAY_DRAWS { so_far_ms + (secs * 1000.0) as u64 } else { so_far_ms };
+    (ms >= PLAY_AFTER_MS, ms)
+}
+
+/// The frame line's figures (`crate::host`): `secs` of frames with `draws`
+/// a frame. With [`ASYNC_PLAY`], submissions go to our thread once the
+/// title has drawn as in play for [`PLAY_AFTER_MS`] after its world was
+/// built, and back to the title's thread at the first stretch that draws
+/// as a load or a menu.
+pub(crate) fn play_second(draws: f64, secs: f64) {
+    if async_mode() != ASYNC_PLAY {
+        return;
+    }
+    let in_world = crate::pipeline::in_world();
+    let (playing, ms) = play_step(PLAY_MS.load(Ordering::Relaxed), draws, secs, in_world);
+    PLAY_MS.store(ms, Ordering::Relaxed);
+    if PLAYING.swap(playing, Ordering::Relaxed) != playing {
+        tracing::info!(
+            playing,
+            draws = format_args!("{draws:.0}"),
+            "queues: {}",
+            if playing {
+                "in play: the title's submissions are prepared and sent by a thread of ours"
+            } else {
+                "a load or a menu: the title's thread prepares its submissions again"
+            }
+        );
+        wake_submit_worker();
+    }
+}
+
+/// [`async_submit`]'s mode for the menu: 0 in play, 1 on, 2 off.
+pub fn async_submit_mode() -> usize {
+    match async_mode() {
+        ASYNC_ON => 1,
+        ASYNC_OFF => 2,
+        _ => 0,
+    }
 }
 
 /// [`async_submit`]'s state: not read yet, off, on.
@@ -336,14 +404,17 @@ static ASYNC: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(ASY
 const ASYNC_UNREAD: u8 = 0;
 const ASYNC_OFF: u8 = 1;
 const ASYNC_ON: u8 = 2;
+const ASYNC_PLAY: u8 = 3;
 
-/// [`async_submit`] switched while the title runs (the menu). Turned off,
-/// what the queues still hold is sent by our thread as before; from then on
-/// the title's thread prepares its submissions itself.
-pub fn set_async_submit(on: bool) {
-    let _ = async_submit();
-    ASYNC.store(if on { ASYNC_ON } else { ASYNC_OFF }, Ordering::Relaxed);
-    tracing::info!(on, "queues: the title's submissions prepared by a thread of ours, switched in the menu");
+/// [`async_submit`] switched while the title runs (the menu: 0 in play, 1
+/// on, 2 off). Turned off, what the queues still hold is sent by our thread
+/// as before; from then on the title's thread prepares its submissions
+/// itself.
+pub fn set_async_submit(mode: usize) {
+    let _ = async_mode();
+    let mode = [ASYNC_PLAY, ASYNC_ON, ASYNC_OFF][mode.min(2)];
+    ASYNC.store(mode, Ordering::Relaxed);
+    tracing::info!(mode = ["", "off", "on", "in play"][usize::from(mode)], "queues: the title's submissions prepared by a thread of ours, switched in the menu");
     wake_submit_worker();
 }
 
@@ -2067,5 +2138,51 @@ mod tests {
         let asked = Instant::now();
         assert_eq!(suspend(std::ptr::null_mut()), S_OK);
         assert!(asked.elapsed() < Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod play_tests {
+    use super::*;
+
+    #[test]
+    fn the_switch_reads_play_by_default() {
+        for v in [None, Some(""), Some("play"), Some("auto"), Some("nonsense")] {
+            assert_eq!(async_mode_of(v), ASYNC_PLAY, "{v:?}");
+        }
+        for v in ["1", "on", " YES "] {
+            assert_eq!(async_mode_of(Some(v)), ASYNC_ON, "{v}");
+        }
+        for v in ["0", "off", "no"] {
+            assert_eq!(async_mode_of(Some(v)), ASYNC_OFF, "{v}");
+        }
+    }
+
+    /// Ten seconds of play in a row after the world is built turn it on; a
+    /// load turns it off at once and the count starts over.
+    #[test]
+    fn play_comes_after_ten_seconds_of_play_and_goes_at_a_load() {
+        let mut ms = 0;
+        // Before the world is built: nothing counts.
+        for _ in 0..20 {
+            (_, ms) = play_step(ms, 5000.0, 1.0, false);
+        }
+        assert_eq!(ms, 0);
+        let mut playing = false;
+        for second in 1..=10 {
+            (playing, ms) = play_step(ms, 5000.0, 1.0, true);
+            assert_eq!(playing, second == 10, "second {second}");
+        }
+        // Between a load and play (a quiet spot): kept, not counted.
+        (playing, ms) = play_step(ms, 600.0, 1.0, true);
+        assert!(playing);
+        // A loading screen.
+        (playing, ms) = play_step(ms, 11.0, 1.0, true);
+        assert!(!playing);
+        assert_eq!(ms, 0);
+        // The frame line every five seconds counts as five.
+        (playing, ms) = play_step(ms, 5000.0, 5.1, true);
+        assert!(!playing);
+        assert!(play_step(ms, 5000.0, 5.1, true).0);
     }
 }

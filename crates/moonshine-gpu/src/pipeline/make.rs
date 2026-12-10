@@ -1007,6 +1007,17 @@ fn drops_allowed(phases_done: bool, holding: bool, phases_done_ms: u64, now_ms: 
     phases_done && !holding && phases_done_ms != 0 && now_ms.saturating_sub(phases_done_ms) >= SETTLE_AFTER_PHASES_MS
 }
 
+/// Whether the title is in its world: its render phases built
+/// [`SETTLE_AFTER_PHASES_MS`] ago, its menu's hold over (as for drops).
+pub(crate) fn in_world() -> bool {
+    drops_allowed(
+        PHASES_DONE.load(Ordering::Relaxed),
+        HOLD.load(Ordering::Relaxed),
+        PHASES_DONE_MS.load(Ordering::Relaxed),
+        crate::host::now_ms(),
+    )
+}
+
 /// Whether a pipeline's window of drops ([`DROP_WINDOW_MS`]) is over.
 fn drop_window_closed(dropped_at_ms: u64, now_ms: u64) -> bool {
     dropped_at_ms != 0 && now_ms.saturating_sub(dropped_at_ms) >= DROP_WINDOW_MS
