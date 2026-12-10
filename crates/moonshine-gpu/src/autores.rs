@@ -15,6 +15,14 @@
 //! step up that had to be taken back within [`BOUNCE`] seconds doubles the
 //! wait for the next one (to at most [`UP_AFTER_MOST`]).
 //!
+//! A step down must pay: once settled, [`PROBE`] seconds at the new size
+//! are compared with the seconds that asked for it, and a frame rate up by
+//! less than [`LEAST_GAIN`] takes the step back (`Undo`) and allows no
+//! step down for [`NO_GAIN_HOLD`] seconds. Where the card's busy share is
+//! its waits for the processor's submissions and not its drawing, a
+//! smaller picture costs sharpness and gains nothing (a run that went to
+//! ultra performance at 26 fps stayed at 25 to 27 fps, the card as busy).
+//!
 //! `MOONSHINE_AUTO_RES=0` (or `auto_resolution = off` in the menu's file)
 //! turns it off; `MOONSHINE_AUTO_RES_FLOOR` (a part of the output's size,
 //! 0.333 to 1) is the least render size it goes to, ultra performance by
@@ -47,6 +55,12 @@ const UP_BUSY: f64 = 60.0;
 const SETTLE: u32 = 8;
 /// A step down this soon after a step up: the step up bounced.
 const BOUNCE: u64 = 60;
+/// Seconds at a new, smaller size that tell whether it paid.
+const PROBE: usize = 6;
+/// The least gain in frames a second, as a part, a step down must bring.
+const LEAST_GAIN: f64 = 1.05;
+/// Seconds no step down is made after one that gained nothing.
+const NO_GAIN_HOLD: u64 = 300;
 /// Fewer draws a frame than this: a menu or a load, nothing is decided.
 const LEAST_DRAWS: f64 = 300.0;
 
@@ -62,6 +76,8 @@ pub(crate) struct Second {
 enum Step {
     Down,
     Up,
+    /// A step down taken back: it gained nothing.
+    Undo,
 }
 
 struct State {
@@ -77,12 +93,17 @@ struct State {
     /// Seconds counted since the start, and when the last step up was.
     now: u64,
     last_up: Option<u64>,
+    /// After a step down: the frames a second before it, until the new
+    /// size has been measured.
+    probe: Option<f64>,
+    /// No step down before this second.
+    down_after: u64,
 }
 
 impl State {
     fn new(chosen: f64) -> Self {
         let top = rung_of(chosen);
-        Self { rung: top, top, chosen, seconds: Vec::new(), settle: 0, up_after: UP_AFTER, now: 0, last_up: None }
+        Self { rung: top, top, chosen, seconds: Vec::new(), settle: 0, up_after: UP_AFTER, now: 0, last_up: None, probe: None, down_after: 0 }
     }
 
     /// Takes one second; returns a step to make, if any.
@@ -98,13 +119,31 @@ impl State {
             return None;
         }
         self.seconds.push(s);
+        if let Some(before) = self.probe {
+            if self.seconds.len() < PROBE {
+                return None;
+            }
+            self.probe = None;
+            let after = self.seconds.iter().map(|s| s.fps).sum::<f64>() / self.seconds.len() as f64;
+            if after < before * LEAST_GAIN && self.rung > self.top {
+                self.rung -= 1;
+                self.down_after = self.now + NO_GAIN_HOLD;
+                self.settle = SETTLE;
+                self.seconds.clear();
+                return Some(Step::Undo);
+            }
+        }
         let keep = self.up_after.max(DOWN_AFTER);
         if self.seconds.len() > keep {
             self.seconds.drain(..self.seconds.len() - keep);
         }
+        let floor = if self.now < self.down_after { self.rung } else { floor };
         let step = decide(&self.seconds, cap, self.rung, self.top, floor, self.up_after)?;
         match step {
+            Step::Undo => {}
             Step::Down => {
+                let last = &self.seconds[self.seconds.len() - DOWN_AFTER..];
+                self.probe = Some(last.iter().map(|s| s.fps).sum::<f64>() / last.len() as f64);
                 self.rung += 1;
                 if self.last_up.is_some_and(|at| self.now - at <= BOUNCE) {
                     self.up_after = (self.up_after * 2).min(UP_AFTER_MOST);
@@ -257,10 +296,43 @@ mod tests {
         }
         assert_eq!(s.take(sec(22.0, 85.0), 30.0, 5), Some(Step::Down));
         assert_eq!(s.rung, 5);
-        // Nothing during the pause, and never below the floor.
-        for _ in 0..SETTLE + DOWN_AFTER as u32 + 5 {
-            assert_eq!(s.take(sec(20.0, 95.0), 30.0, 5), None);
+        // Nothing during the pause, and never below the floor (the step
+        // paid: 22 to 25 fps, so it is kept).
+        for _ in 0..SETTLE + DOWN_AFTER as u32 + PROBE as u32 + 5 {
+            assert_eq!(s.take(sec(25.0, 95.0), 30.0, 5), None);
         }
+    }
+
+    #[test]
+    fn a_step_down_that_gains_nothing_is_taken_back_and_held() {
+        let mut s = State::new(0.5);
+        for _ in 0..DOWN_AFTER - 1 {
+            assert_eq!(s.take(sec(26.0, 85.0), 30.0, 5), None);
+        }
+        assert_eq!(s.take(sec(26.0, 85.0), 30.0, 5), Some(Step::Down));
+        assert_eq!(s.rung, 5);
+        for _ in 0..SETTLE as usize + PROBE - 1 {
+            assert_eq!(s.take(sec(26.5, 85.0), 30.0, 5), None);
+        }
+        assert_eq!(s.take(sec(26.5, 85.0), 30.0, 5), Some(Step::Undo));
+        assert_eq!(s.rung, 4);
+        // Still slow and busy: no step down for the hold.
+        for _ in 0..200 {
+            assert_eq!(s.take(sec(26.0, 85.0), 30.0, 5), None);
+        }
+    }
+
+    #[test]
+    fn a_step_down_that_pays_is_kept() {
+        let mut s = State::new(0.5);
+        for _ in 0..DOWN_AFTER {
+            s.take(sec(24.0, 90.0), 30.0, 5);
+        }
+        assert_eq!(s.rung, 5);
+        for _ in 0..SETTLE as usize + PROBE + 10 {
+            assert_eq!(s.take(sec(29.0, 85.0), 30.0, 5), None);
+        }
+        assert_eq!(s.rung, 5);
     }
 
     #[test]
