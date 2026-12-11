@@ -15,13 +15,14 @@ pub fn launcher_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// `moonshine.exe`: the one picked in the settings, else `bin\moonshine.exe`
-/// beside the launcher, else `moonshine.exe` beside it (the launcher put in
-/// `bin\`), else in the folder above it.
-pub fn moonshine_exe(cfg: &Config, here: &Path) -> Option<PathBuf> {
-    if !cfg.moonshine_exe.trim().is_empty() {
-        let p = PathBuf::from(cfg.moonshine_exe.trim());
-        return p.is_file().then_some(p);
+/// The Moonshine folder the launcher installs and updates (`bin\`, `cache\`,
+/// `data\`, `logs\`, and the `source\` and `build\` of its builds): the one
+/// picked in the settings; else the Moonshine folder the launcher sits in
+/// (a `bin\moonshine.exe` beside it, or the launcher put in `bin\`); else
+/// `Moonshine\` beside the launcher, so it can live in any folder.
+pub fn install_root(cfg: &Config, here: &Path) -> PathBuf {
+    if !cfg.moonshine_dir.trim().is_empty() {
+        return PathBuf::from(cfg.moonshine_dir.trim());
     }
     [
         here.join("bin").join("moonshine.exe"),
@@ -30,7 +31,24 @@ pub fn moonshine_exe(cfg: &Config, here: &Path) -> Option<PathBuf> {
     ]
     .into_iter()
     .find(|p| p.is_file())
-    .map(|p| clean(&p))
+    .map(|p| runtime_root(&clean(&p)))
+    .unwrap_or_else(|| here.join("Moonshine"))
+}
+
+/// `moonshine.exe`: the one picked in the settings, else `bin\moonshine.exe`
+/// in the Moonshine folder ([`install_root`]), else `moonshine.exe` in it.
+pub fn moonshine_exe(cfg: &Config, here: &Path) -> Option<PathBuf> {
+    if !cfg.moonshine_exe.trim().is_empty() {
+        let p = PathBuf::from(cfg.moonshine_exe.trim());
+        return p.is_file().then_some(p);
+    }
+    let root = install_root(cfg, here);
+    [
+        root.join("bin").join("moonshine.exe"),
+        root.join("moonshine.exe"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
 }
 
 /// The runtime folder of `exe` (the one holding `bin\`, `cache\`, `data\`,
@@ -65,7 +83,7 @@ fn clean(p: &Path) -> PathBuf {
 pub fn check(cfg: &Config, here: &Path) -> Result<(PathBuf, PathBuf), String> {
     let exe = moonshine_exe(cfg, here).ok_or_else(|| {
         if cfg.moonshine_exe.trim().is_empty() {
-            "moonshine.exe was not found. Put the launcher in your Moonshine folder (beside bin\\), or pick moonshine.exe in Settings.".to_string()
+            "Moonshine is not installed yet. Press Install Moonshine on the Updates tab to download and build it, or pick an existing Moonshine folder in Settings.".to_string()
         } else {
             format!("moonshine.exe was not found at {}. Pick it again in Settings.", cfg.moonshine_exe)
         }
@@ -225,14 +243,14 @@ pub fn strip_ansi(text: &str) -> String {
 }
 
 #[cfg(windows)]
-fn hide_console(cmd: &mut Command) {
+pub(crate) fn hide_console(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(not(windows))]
-fn hide_console(_: &mut Command) {}
+pub(crate) fn hide_console(_: &mut Command) {}
 
 #[cfg(test)]
 mod tests {
@@ -245,6 +263,37 @@ mod tests {
         std::fs::create_dir_all(root.join("bin").join("dlss")).unwrap();
         std::fs::write(root.join("bin").join("moonshine.exe"), b"").unwrap();
         root
+    }
+
+    #[test]
+    fn a_launcher_outside_moonshine_uses_its_own_moonshine_folder() {
+        // The launcher in the folder above the game, with no Moonshine beside it.
+        let games =
+            std::env::temp_dir().join(format!("moonshine-launcher-games-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&games);
+        std::fs::create_dir_all(&games).unwrap();
+        let cfg = Config::default();
+        assert_eq!(install_root(&cfg, &games), games.join("Moonshine"));
+        assert_eq!(moonshine_exe(&cfg, &games), None);
+        // Installed there, it is found.
+        std::fs::create_dir_all(games.join("Moonshine").join("bin")).unwrap();
+        std::fs::write(
+            games.join("Moonshine").join("bin").join("moonshine.exe"),
+            b"",
+        )
+        .unwrap();
+        assert_eq!(
+            moonshine_exe(&cfg, &games),
+            Some(games.join("Moonshine").join("bin").join("moonshine.exe"))
+        );
+        // A picked Moonshine folder wins.
+        let picked = Config {
+            moonshine_dir: games.join("Other").display().to_string(),
+            ..Config::default()
+        };
+        assert_eq!(install_root(&picked, &games), games.join("Other"));
+        assert_eq!(moonshine_exe(&picked, &games), None);
+        std::fs::remove_dir_all(&games).ok();
     }
 
     #[test]
@@ -281,7 +330,7 @@ mod tests {
         assert!(
             check(&cfg, &root.join("bin").join("dlss"))
                 .unwrap_err()
-                .contains("moonshine.exe")
+                .contains("not installed")
         );
         assert!(check(&cfg, &root).unwrap_err().contains("game folder"));
         cfg.game_dir = root.join("game").display().to_string();

@@ -102,6 +102,17 @@ h2 { margin: 0 0 10px 0; font-size: 25px; font-weight: 600; line-height: 1.1; }
 .path { font-size: 13.5px; word-break: break-all; color: var(--ivory); background: rgba(20,10,60,0.25); padding: 8px 10px; margin: 4px 0 12px 0; }
 textarea { width: 100%; height: 210px; resize: none; background: rgba(20,10,60,0.35); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); font: 13.5px/1.5 Consolas, "Cascadia Mono", monospace; padding: 8px 10px; outline: none; }
 textarea:focus { border-color: var(--pink); }
+input.line { width: 100%; height: 34px; background: rgba(20,10,60,0.35); color: #fff; border: 1.5px solid rgba(255,255,255,0.45); font: 14px Consolas, "Cascadia Mono", monospace; padding: 0 10px; outline: none; margin-bottom: 12px; }
+input.line:focus { border-color: var(--pink); }
+
+/* Updates tab */
+.kv { display: grid; grid-template-columns: 104px 1fr; row-gap: 7px; column-gap: 10px; font-size: 14px; margin: 4px 0 14px 0; }
+.kv .k { color: var(--dim); }
+.kv .sub { color: var(--dim); font-size: 13px; }
+.tstep { font-size: 15px; margin-bottom: 8px; }
+.log { flex: 1; min-height: 120px; overflow-y: auto; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; color: var(--ivory); background: rgba(20,10,60,0.3); padding: 8px 10px; white-space: pre-wrap; word-break: break-all; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.35) transparent; }
+.log.short { flex: none; max-height: 230px; }
+.log .err { color: var(--pink); }
 
 /* Play tab */
 #play { display: flex; flex-direction: column; gap: 14px; }
@@ -293,7 +304,8 @@ const SETTINGS = [
   { key: "game_dir", label: "Game folder", type: "path", help: "The folder holding the game's files (your own copy). Moonshine reads it; the launcher also writes it to game-dir.txt so the .bat launchers use the same one." },
   { key: "game_exe", label: "Game executable", type: "path", help: "The game's program in that folder. Picking the folder fills this in when it finds the program." },
   { sec: "Moonshine" },
-  { key: "moonshine_exe", label: "moonshine.exe", type: "path", auto: true, help: "The Moonshine runtime. Left on Auto, the launcher uses bin\\moonshine.exe beside it. Pick another (a build of your own, say) here; Space goes back to Auto. Cache, data and logs go in the folder above its bin\\." },
+  { key: "moonshine_dir", label: "Moonshine folder", type: "path", auto: true, autoVal: () => S.install_root, help: "Where Moonshine lives: bin\\moonshine.exe, cache\\, data\\ and logs\\. The Updates tab downloads and builds Moonshine into it, so the launcher can sit anywhere (next to your game folder, say). Left on Auto it is the Moonshine folder the launcher is in, else a folder called Moonshine beside the launcher. Point it at a Moonshine package you already have to keep its shader cache and DLSS / FSR files. Space goes back to Auto." },
+  { key: "moonshine_exe", label: "moonshine.exe override", type: "path", auto: true, autoVal: () => S.moonshine, help: "Left on Auto, the launcher runs bin\\moonshine.exe in the Moonshine folder. Pick another moonshine.exe (a build of your own, say) to run that one instead; cache, data and logs then go in the folder above its bin\\. Space goes back to Auto." },
   { sec: "Launcher" },
   { key: "after_launch", label: "When the game starts", help: "What the launcher does once the game is started. Minimized, it comes back when the game ends.", opts: [
     ["keep", "Stay open", ""], ["minimize", "Minimize", ""], ["close", "Close", "The game keeps running; its log is still written."]] },
@@ -302,17 +314,60 @@ const SETTINGS = [
   { key: "*repo", label: "Moonshine Build on GitHub", type: "action", act: () => post({ cmd: "open", what: "repo" }), help: "Releases, source and the issue tracker." },
 ];
 
+const sha = (s) => (s || "").slice(0, 7);
+const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
+const built = (s) => /^\d{8}-\d{6}$/.test(s || "") ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(9, 11)}:${s.slice(11, 13)}` : "";
+
+function moonStatus() {
+  if (S.task) return { t: "Working...", w: false };
+  if (!S.moonshine) return { t: "Not installed", w: true };
+  if (S.moonshine_update) return { t: "Update available", w: true };
+  if (S.installed && S.latest_commit) return { t: "Up to date", w: false };
+  if (S.installed) return { t: "Built " + sha(S.installed.commit), w: false };
+  return { t: "Installed (not built here)", w: false };
+}
+
+const UPDATES = [
+  { sec: "Moonshine" },
+  { key: "*install", label: "Download and build Moonshine", type: "action", status: moonStatus, act: () => post({ cmd: "install_moonshine" }),
+    help: "Downloads the latest Moonshine source from GitHub and builds moonshine.exe from it into the Moonshine folder (Settings). It needs Rust (rustup.rs) and Visual Studio Build Tools with \"Desktop development with C++\". The first build takes several minutes (the first time Rust also downloads its toolchain); updates after it reuse the compiled dependencies and are quicker. Your cache, data and settings are kept." },
+  { key: "*check", label: "Check for updates", type: "action", act: () => post({ cmd: "check_updates" }),
+    status: () => S.checking ? { t: "Checking...", w: false } : S.check_error ? { t: "Failed", w: true } : S.latest_commit ? { t: "Latest " + sha(S.latest_commit.sha), w: false } : { t: "Not checked", w: false },
+    help: "Asks GitHub for the newest Moonshine commit and the newest launcher release." },
+  { key: "*agility", label: "Agility SDK runtime", type: "action", act: () => post({ cmd: "fetch_agility" }),
+    status: () => S.agility ? { t: "Installed", w: false } : { t: "Not installed", w: true },
+    help: "Microsoft's D3D12 Agility SDK runtime (D3D12Core.dll) in bin\\D3D12\\, from its nuget.org package. Installing Moonshine fetches it too; without it Moonshine uses Windows' own D3D12. Enter downloads it again." },
+  { key: "*import", label: "Import DLSS / FSR files", type: "action", act: () => post({ cmd: "browse", what: "import" }),
+    status: () => S.upscalers ? { t: "Found", w: false } : { t: "None", w: true },
+    help: "NVIDIA's DLSS and AMD's FSR files can't be downloaded from the source, so a build has none. Pick a Moonshine release folder you already have and the launcher copies its bin\\dlss, fsr, streamline, dittosr, D3D12 and shader-replace folders (and controls.ini) into the Moonshine folder." },
+  { sec: "Launcher" },
+  { key: "*launcher", label: "Update the launcher", type: "action",
+    act: () => post({ cmd: S.launcher_update ? "update_launcher" : "check_updates" }),
+    status: () => S.launcher_update ? { t: "v" + S.latest_launcher.version + " available", w: true } : S.latest_launcher ? { t: "Up to date", w: false } : { t: "Not checked", w: false },
+    help: "Downloads the newest launcher from the GitHub releases, checks its SHA-256 against the release and restarts into it. Your settings stay in launcher.json." },
+  { sec: "Options" },
+  { key: "check_updates", label: "Check for updates at start", type: "bool", def: true, help: "Asks GitHub for updates each time the launcher opens (nothing is downloaded until you press an update)." },
+  { key: "source_repo", label: "Source repository", type: "line", def: "jackzggcars/Moonshine-Build", help: "The GitHub repository (owner/name) Moonshine's source comes from. Space goes back to the default." },
+  { key: "source_branch", label: "Source branch", type: "line", def: "main", help: "The branch of that repository to build. Space goes back to main." },
+];
+
 const TABS = [
   { name: "Play", rows: null },
   { name: "Performance", rows: PERF },
   { name: "Controls", rows: CONTROLS },
   { name: "Settings", rows: SETTINGS },
+  { name: "Updates", rows: UPDATES },
 ];
+const UPDATES_TAB = 4;
 
 let S = null;          // the last state from the window
 let cfg = null;        // its settings, as edited
 let tab = 0;
-const sel = [0, 0, 0, 0];
+const sel = [0, 0, 0, 0, 0];
+let taskLog = [];      // the long job's output lines
+let taskStep = "";
+let taskResult = null; // how the last job ended: {key, text, error}
+let jobKey = "";       // the row that started it
 let auto = null;       // auto settings being offered
 let tail = "";
 let notice = { text: "", error: false };
@@ -362,9 +417,13 @@ function renderPlay() {
   const label = (rows, key) => { const r = rows.find((x) => x.key === key); return esc(valueLabel(r, cfg[key])); };
   const prof = [label(PERF, "console"), cfg.frame_rate === D ? "Game's own fps" : label(PERF, "frame_rate"), cfg.upscaler === D ? "Upscaler auto" : label(PERF, "upscaler") + " " + label(PERF, "upscaler_scale").replace(/ \(.*\)/, "").toLowerCase()].join(" &middot; ");
   const p = presetIndex();
-  let html = `<div id="play"><h2 class="head">${running ? "Game running" : ready ? "Ready to play" : "Set up to play"}</h2>`;
+  let html = `<div id="play"><h2 class="head">${running ? "Game running" : S.task ? "Updating" : ready ? "Ready to play" : "Set up to play"}</h2>`;
   if (running) {
     html += `<div class="bigplay head busy"><span>Running</span></div><div class="btns"><div class="btn head" data-do="stop">Stop the game</div><div class="btn head" data-do="openlog">Show the log</div></div>`;
+  } else if (S.task) {
+    html += `<div class="bigplay head busy" data-do="updates"><span>${esc(S.task)}</span></div>`;
+  } else if (!S.moonshine) {
+    html += `<div class="bigplay head" data-do="install"><svg viewBox="0 0 40 44"><path d="M15 2h10v17h9L20 34 6 19h9zM4 38h32v4H4z" fill="currentColor"/></svg><span>Install</span></div>`;
   } else {
     html += `<div class="bigplay head${ready ? "" : " blocked"}" data-do="play"><svg viewBox="0 0 40 44"><path d="M2 2L38 22 2 42Z" fill="currentColor"/></svg><span>Play</span></div>`;
   }
@@ -384,6 +443,10 @@ function renderPlay() {
     line("Graphics", g ? esc(g.name) + `<br><span style="color:var(--dim)">${(g.vram_mb / 1024).toFixed(0)} GB video memory</span>` : "Not read") +
     line("Memory", (S.specs.ram_mb / 1024).toFixed(0) + " GB") +
     line("Screen", S.specs.screen ? S.specs.screen[0] + " x " + S.specs.screen[1] : "Not read") + `</div>`;
+  const ups = [];
+  if (S.moonshine && S.moonshine_update) ups.push(`A Moonshine update is on GitHub (${esc(sha(S.latest_commit.sha))}: ${esc(S.latest_commit.message)}).`);
+  if (S.launcher_update) ups.push(`Launcher v${esc(S.latest_launcher.version)} is out.`);
+  if (ups.length) r += `<div class="banner" style="margin-bottom:10px">${ups.join("<br>")}</div><div class="btns" style="margin-bottom:16px"><div class="btn head pink" data-do="updates">Go to Updates</div></div>`;
   if (!cfg.auto_applied) r += `<div class="banner" style="margin-bottom:14px">Auto settings have not been applied yet: they pick the performance settings for this PC.</div>`;
   r += `<div class="btns" style="margin-bottom:16px"><div class="btn head pink" data-do="auto">Auto settings</div></div>`;
   r += `<div class="btns"><div class="btn head" data-do="logs">Open logs</div><div class="btn head" data-do="zip">Zip logs for a report</div>` +
@@ -408,14 +471,19 @@ function autoPanel() {
 function rowValueHtml(r) {
   if (r.type === "path") {
     let v = cfg[r.key];
-    if (!v && r.auto) return `<span class="txt unset">${S.moonshine ? "Auto: " + esc(shortPath(S.moonshine)) : "Auto: not found"}</span><span class="mini" data-browse="${r.key}">Browse</span>`;
+    if (!v && r.auto) { const a = r.autoVal(); return `<span class="txt unset">${a ? "Auto: " + esc(shortPath(a)) : "Auto: not installed"}</span><span class="mini" data-browse="${r.key}">Browse</span>`; }
     return `<span class="txt${v ? "" : " warn"}">${v ? esc(shortPath(v)) : "Not picked"}</span><span class="mini" data-browse="${r.key}">Browse</span>`;
   }
   if (r.type === "text") {
     const n = cfg.extra_env.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith("#")).length;
     return `<span class="txt${n ? "" : " unset"}">${n ? n + (n === 1 ? " line" : " lines") : "None"}</span>`;
   }
-  if (r.type === "action") return `<span class="chev">${CHEV_R}</span>`;
+  if (r.type === "action") {
+    const s = r.status && r.status();
+    return (s ? `<span class="txt${s.w ? " warn" : " unset"}">${esc(s.t)}</span>` : "") + `<span class="chev">${CHEV_R}</span>`;
+  }
+  if (r.type === "bool") return `<span class="txt">${cfg[r.key] ? "on" : "off"}</span><span class="tog${cfg[r.key] ? " on" : ""}" data-step="1"></span>`;
+  if (r.type === "line") return `<span class="txt${cfg[r.key] === r.def ? " unset" : ""}">${esc(cfg[r.key] || "(empty)")}</span>`;
   if (r.type === "preset") {
     const p = presetIndex();
     return `<span class="chev" data-step="-1">${CHEV_L}</span><span class="txt">${p >= 0 ? esc(PRESETS[p][0]) : "Custom"}</span><span class="chev" data-step="1">${CHEV_R}</span>`;
@@ -451,11 +519,25 @@ function renderRows() {
 function renderHelp(r) {
   const right = document.getElementById("right");
   if (auto) { right.innerHTML = `<h2 class="head">Auto settings</h2><div class="scroll">${autoPanel()}</div>`; return; }
+  if (S.task && tab === UPDATES_TAB) {
+    right.innerHTML = `<h2 class="head">${esc(S.task)}</h2><div class="tstep" id="tstep">${esc(taskStep || S.task_step)}</div>` +
+      `<div class="log" id="tlog">${logHtml()}</div><div class="btns" style="margin-top:12px"><div class="btn head" data-do="canceltask">Cancel</div></div>`;
+    const l = right.querySelector("#tlog"); l.scrollTop = l.scrollHeight;
+    return;
+  }
   let h = `<h2 class="head">${esc(r.label)}</h2><div class="scroll help"><p>${esc(r.help)}</p>`;
   if (r.type === "path") {
-    const v = cfg[r.key] || (r.auto ? S.moonshine : "");
+    const v = cfg[r.key] || (r.auto ? r.autoVal() : "");
     h += v ? `<div class="path">${esc(v)}</div>` : `<p class="note">Not picked yet: Enter or Browse opens a picker.</p>`;
-    if (r.key === "moonshine_exe" && S.root) h += `<p style="color:var(--dim)">Runtime folder:</p><div class="path">${esc(S.root)}</div>`;
+    if (r.key === "moonshine_dir" && !S.moonshine) h += `<p class="note">Moonshine is not in this folder yet: install it on the Updates tab, or pick a folder that has it.</p>`;
+  } else if (r.type === "line") {
+    h += `<input class="line" id="line" spellcheck="false" value="${esc(cfg[r.key])}">`;
+  } else if (r.key && r.key.startsWith("*") && tab === UPDATES_TAB) {
+    h += updateDetails(r);
+    if (taskResult && taskResult.key === r.key) {
+      h += `<p class="opts-h head">Last run</p><p class="${taskResult.error ? "note" : ""}">${esc(taskResult.text)}</p>`;
+      if (taskLog.length) h += `<div class="log short" id="tlog">${logHtml()}</div>`;
+    }
   } else if (r.type === "text") {
     h += `<textarea id="extra" spellcheck="false" placeholder="MOONSHINE_ASYNC_SUBMIT=0">${esc(cfg.extra_env)}</textarea>`;
   } else if (r.type === "preset") {
@@ -475,6 +557,41 @@ function renderHelp(r) {
     ta.addEventListener("input", () => { cfg.extra_env = ta.value; clearTimeout(ta._t); ta._t = setTimeout(save, 400); });
     ta.addEventListener("blur", () => { cfg.extra_env = ta.value; save(); });
   }
+  const li = right.querySelector("#line");
+  if (li) {
+    li.addEventListener("input", () => { cfg[r.key] = li.value; });
+    li.addEventListener("change", () => { cfg[r.key] = li.value.trim() || r.def; save(); });
+  }
+  const tl = right.querySelector("#tlog");
+  if (tl) tl.scrollTop = tl.scrollHeight;
+}
+
+function logHtml() {
+  return taskLog.map((l) => /^(error|failed)/i.test(l) ? `<span class="err">${esc(l)}</span>` : esc(l)).join("\n");
+}
+
+function updateDetails(r) {
+  const kv = (k, v) => `<div class="k">${esc(k)}</div><div>${v}</div>`;
+  let h = "";
+  if (r.key === "*install" || r.key === "*check") {
+    const inst = S.installed;
+    const lat = S.latest_commit;
+    h += `<div class="kv">` +
+      kv("Folder", esc(S.install_root || "")) +
+      kv("Installed", inst ? `${esc(sha(inst.commit))} <span class="sub">${esc(built(inst.built))}</span><br><span class="sub">${esc(inst.message)}</span>` : S.moonshine ? "Not built by the launcher" : '<span class="note">Not installed</span>') +
+      kv("On GitHub", lat ? `${esc(sha(lat.sha))} <span class="sub">${esc(when(lat.date))}</span><br><span class="sub">${esc(lat.message)}</span>` : S.checking ? "Checking..." : "Not checked yet") +
+      kv("Rust", S.cargo ? "Found" : '<span class="note">Not found</span>') + `</div>`;
+    if (S.check_error) h += `<p class="note">${esc(S.check_error)}</p>`;
+    if (!S.cargo) h += `<p>Building needs Rust and the Visual Studio C++ build tools. Install both, then press Install again.</p><div class="btns" style="margin-bottom:14px"><div class="btn head" data-do="rustup">Get Rust</div><div class="btn head" data-do="buildtools">Get Build Tools</div></div>`;
+    if (S.moonshine && !S.upscalers) h += `<p class="note">No DLSS / FSR files in this Moonshine folder yet: use Import DLSS / FSR files.</p>`;
+  } else if (r.key === "*launcher") {
+    h += `<div class="kv">` + kv("This launcher", "v" + esc(S.version)) +
+      kv("Newest", S.latest_launcher ? "v" + esc(S.latest_launcher.version) : S.checking ? "Checking..." : "Not checked yet") + `</div>`;
+    if (S.latest_launcher && !S.latest_launcher.sha256) h += `<p class="note">That release lists no SHA-256, so the launcher won't install it.</p>`;
+  } else if (r.key === "*agility" || r.key === "*import") {
+    h += `<div class="kv">` + kv("Folder", esc(S.install_root || "")) + `</div>`;
+  }
+  return h;
 }
 
 function renderHints() {
@@ -482,7 +599,8 @@ function renderHints() {
   let h = "";
   if (auto) h = k("Apply", "Enter", "apply") + k("Cancel", "Esc", "cancel");
   else if (askReset) h = k("Reset all to defaults?", "F", "resetall") + k("Cancel", "Esc", "cancel");
-  else if (tab === 0) h = k("Auto settings", "A", "auto") + k("Tab", "Q / E", "next") + (S.running ? k("Stop", "Del", "stop") : k("Play", "Enter", "play"));
+  else if (S.task && tab === UPDATES_TAB) h = k("Cancel", "Esc", "canceltask") + k("Tab", "Q / E", "next");
+  else if (tab === 0) h = k("Auto settings", "A", "auto") + k("Tab", "Q / E", "next") + (S.running ? k("Stop", "Del", "stop") : S.moonshine ? k("Play", "Enter", "play") : k("Install", "Enter", "install"));
   else h = k("Reset all", "F", "askreset") + k("Reset", "Space", "reset") + k("Change", "&larr; / &rarr;", "right") + k("Tab", "Q / E", "next") + k("Play", "P", "play");
   document.getElementById("hints").innerHTML = h;
 }
@@ -498,6 +616,7 @@ function step(r, dir) {
     Object.assign(cfg, PRESETS[n][1]);
     save(); render(); return;
   }
+  if (r.type === "bool") { cfg[r.key] = !cfg[r.key]; save(); render(); return; }
   if (!r.opts) return;
   let vals = r.opts.map((o) => o[0]);
   if (r.type === "toggle" && cfg[r.key] !== D) vals = vals.filter((v) => v !== D);
@@ -510,7 +629,8 @@ function step(r, dir) {
 function activate(r) {
   if (!r) return;
   if (r.type === "path") post({ cmd: "browse", what: r.key });
-  else if (r.type === "action") r.act();
+  else if (r.type === "action") { if (S.task && tab === UPDATES_TAB) return; jobKey = r.key; r.act(); }
+  else if (r.type === "line") document.getElementById("line")?.focus();
   else if (r.type === "text") document.getElementById("extra")?.focus();
   else step(r, 1);
 }
@@ -519,6 +639,7 @@ function resetRow(r) {
   if (!r || r.type === "action" || r.type === "preset") return;
   if (r.type === "path") { if (r.auto) { cfg[r.key] = ""; save(); } return; }
   if (r.type === "text") { cfg.extra_env = ""; save(); render(); return; }
+  if (r.type === "bool" || r.type === "line") { cfg[r.key] = r.def; save(); render(); return; }
   if (r.key === "after_launch") cfg[r.key] = "minimize";
   else cfg[r.key] = r.key === "card_budget_mb" ? 0 : D;
   save(); render();
@@ -533,7 +654,7 @@ function resetAll() {
 
 function doAction(a) {
   switch (a) {
-    case "play": if (!S.running) { setNotice("Starting...", false); post({ cmd: "play" }); } break;
+    case "play": if (!S.moonshine && !S.running) { doAction("install"); break; } if (!S.running) { setNotice("Starting...", false); post({ cmd: "play" }); } break;
     case "stop": post({ cmd: "stop" }); break;
     case "auto": post({ cmd: "auto" }); break;
     case "apply":
@@ -544,6 +665,11 @@ function doAction(a) {
     case "openlog": post({ cmd: "open", what: "log" }); break;
     case "zip": post({ cmd: "zip_logs" }); break;
     case "heap": post({ cmd: "nv_heap" }); break;
+    case "install": jobKey = "*install"; tab = UPDATES_TAB; post({ cmd: "install_moonshine" }); render(); break;
+    case "updates": tab = UPDATES_TAB; render(); break;
+    case "canceltask": post({ cmd: "cancel_task" }); setNotice("Cancelling...", false); break;
+    case "rustup": post({ cmd: "open_url", what: "rustup" }); break;
+    case "buildtools": post({ cmd: "open_url", what: "buildtools" }); break;
     case "next": tab = (tab + 1) % TABS.length; render(); break;
     case "reset": resetRow(curRow()); break;
     case "askreset": askReset = true; renderHints(); break;
@@ -576,7 +702,8 @@ document.addEventListener("dblclick", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "TEXTAREA") { if (e.key === "Escape") e.target.blur(); return; }
+  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") { if (e.key === "Escape" || (e.key === "Enter" && e.target.tagName === "INPUT")) e.target.blur(); return; }
+  if (S && S.task && e.key === "Escape") { doAction("canceltask"); e.preventDefault(); return; }
   const k = e.key.toLowerCase();
   if (auto) { if (k === "enter") doAction("apply"); else if (k === "escape") doAction("cancel"); e.preventDefault(); return; }
   if (askReset) { if (k === "f") doAction("resetall"); else if (k === "escape") doAction("cancel"); e.preventDefault(); return; }
@@ -584,7 +711,7 @@ document.addEventListener("keydown", (e) => {
   else if (k === "e") { tab = (tab + 1) % TABS.length; render(); }
   else if (k === "a") doAction("auto");
   else if (k === "p") doAction("play");
-  else if (tab === 0) { if (k === "enter") doAction("play"); else if (k === "delete" && S.running) doAction("stop"); }
+  else if (tab === 0) { if (k === "enter") doAction(S.task ? "updates" : "play"); else if (k === "delete" && S.running) doAction("stop"); }
   else if (k === "arrowdown" || k === "arrowup") {
     const n = selectable(TABS[tab].rows).length;
     sel[tab] = (sel[tab] + (k === "arrowdown" ? 1 : n - 1)) % n; render();
@@ -604,14 +731,14 @@ document.getElementById("bar").addEventListener("mousedown", (e) => {
 });
 document.getElementById("minbtn").addEventListener("click", () => post({ cmd: "minimize" }));
 document.getElementById("closebtn").addEventListener("click", () => post({ cmd: "close" }));
-document.addEventListener("contextmenu", (e) => { if (e.target.tagName !== "TEXTAREA") e.preventDefault(); });
+document.addEventListener("contextmenu", (e) => { if (e.target.tagName !== "TEXTAREA" && e.target.tagName !== "INPUT") e.preventDefault(); });
 
 // ------------------------------------------------------------ messages from the window
 window.host = function (m) {
   switch (m.type) {
     case "state": {
       S = m;
-      const editing = document.activeElement && document.activeElement.id === "extra";
+      const editing = document.activeElement && (document.activeElement.id === "extra" || document.activeElement.id === "line");
       cfg = JSON.parse(JSON.stringify(m.config));
       if (editing) return;
       render();
@@ -620,6 +747,20 @@ window.host = function (m) {
     case "auto": auto = m.rec; tab = tab === 0 || tab === 1 ? tab : 1; render(); break;
     case "notice": setNotice(m.text, m.error); break;
     case "tail": tail = m.line; { const t = document.getElementById("tail"); if (t) t.textContent = tail; } break;
+    case "task_start": taskLog = []; taskStep = m.title; taskResult = null; setNotice(m.title + "...", false); break;
+    case "task":
+      if (m.line) {
+        taskLog.push(m.text);
+        if (taskLog.length > 600) taskLog.splice(0, taskLog.length - 600);
+        const l = document.getElementById("tlog");
+        if (l) { const end = l.scrollTop + l.clientHeight >= l.scrollHeight - 30; l.innerHTML = logHtml(); if (end) l.scrollTop = l.scrollHeight; }
+      } else {
+        taskStep = m.text;
+        const t = document.getElementById("tstep"); if (t) t.textContent = m.text;
+        setNotice(m.text, false);
+      }
+      break;
+    case "task_done": taskResult = { key: jobKey, text: m.text, error: m.error }; taskStep = ""; setNotice(m.text, m.error); break;
     case "started": tail = ""; setNotice("Started. Log: " + m.log, false); break;
     case "exited":
       if (m.code === 0) setNotice("The game closed.", false);

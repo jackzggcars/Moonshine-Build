@@ -1,7 +1,7 @@
 [package]
 name = "moonshine-launcher"
 description = "Moonshine Launcher: a desktop window that starts the game through moonshine.exe, with its folders, performance settings and auto settings for the PC it runs on."
-version = "1.0.1"
+version = "1.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -26,6 +26,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_System_Com",
+    "Win32_Security_Cryptography",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_UI_Shell",

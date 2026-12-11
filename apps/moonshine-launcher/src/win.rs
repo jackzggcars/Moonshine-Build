@@ -100,3 +100,35 @@ pub fn stamp() -> String {
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
     )
 }
+
+/// The SHA-256 of the file at `path`, lower-case hex (Windows' own CNG).
+pub fn sha256_file(path: &Path) -> Result<String, String> {
+    use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let mut digest = [0u8; 32];
+    // SAFETY: the pseudo-handle needs no opening; both buffers outlive the call.
+    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &bytes, &mut digest) };
+    if status.is_err() {
+        return Err(format!(
+            "Could not hash {} ({:#x}).",
+            path.display(),
+            status.0
+        ));
+    }
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sha256_matches_the_standard_vector() {
+        let p = std::env::temp_dir().join(format!("moonshine-launcher-sha-{}", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        assert_eq!(
+            super::sha256_file(&p).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        std::fs::remove_file(&p).ok();
+    }
+}

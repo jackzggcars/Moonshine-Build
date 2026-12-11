@@ -18,6 +18,8 @@ mod app;
 #[cfg(windows)]
 mod specs;
 #[cfg(windows)]
+mod update;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]

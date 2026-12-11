@@ -21,6 +21,9 @@ pub const DEFAULT_GAME_EXE: &str = "game_scarlett_master.exe";
 /// Leaves a choice to the game's F10 menu (sets nothing).
 pub const DEFAULT: &str = "default";
 
+/// Where Moonshine and the launcher come from.
+pub const DEFAULT_REPO: &str = "jackzggcars/Moonshine-Build";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -29,7 +32,11 @@ pub struct Config {
     pub game_dir: String,
     /// The game's executable (full path).
     pub game_exe: String,
-    /// `moonshine.exe`; empty finds it beside the launcher (`bin\moonshine.exe`).
+    /// The Moonshine folder the launcher installs, updates and runs
+    /// (`launch::install_root`); empty: the one the launcher sits in, else
+    /// `Moonshine\` beside the launcher.
+    pub moonshine_dir: String,
+    /// `moonshine.exe` to run instead of the Moonshine folder's (a build of your own).
     pub moonshine_exe: String,
 
     // ---- performance
@@ -79,6 +86,12 @@ pub struct Config {
     pub after_launch: String,
     /// More variables, one `NAME=value` a line (`#` starts a comment).
     pub extra_env: String,
+    /// The GitHub repository (`owner/name`) Moonshine is built from.
+    pub source_repo: String,
+    /// Its branch.
+    pub source_branch: String,
+    /// Look for Moonshine and launcher updates when the launcher starts.
+    pub check_updates: bool,
     /// Auto settings have been applied once (the first start offers them).
     pub auto_applied: bool,
 }
@@ -89,6 +102,7 @@ impl Default for Config {
         Self {
             game_dir: String::new(),
             game_exe: String::new(),
+            moonshine_dir: String::new(),
             moonshine_exe: String::new(),
             console: "series-s".into(),
             frame_rate: d(),
@@ -111,6 +125,9 @@ impl Default for Config {
             language: d(),
             after_launch: "minimize".into(),
             extra_env: String::new(),
+            source_repo: DEFAULT_REPO.into(),
+            source_branch: "main".into(),
+            check_updates: true,
             auto_applied: false,
         }
     }

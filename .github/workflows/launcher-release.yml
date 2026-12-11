@@ -60,9 +60,9 @@ jobs:
           $notes = @"
           Moonshine Launcher $version, built from $commit.
 
-          A desktop launcher for Moonshine Build in the F10 menu's look: Play, performance and control settings, auto settings for your PC, the game folder and executable, logs and the NVIDIA shader heap fix. See docs/launcher.md.
+          A desktop launcher for Moonshine Build in the F10 menu's look: Play, performance and control settings, auto settings for your PC, the game folder and executable, logs and the NVIDIA shader heap fix, and an Updates tab that downloads and builds the latest Moonshine source and updates the launcher itself. See docs/launcher.md.
 
-          **Install:** extract ``MoonshineLauncher.exe`` into your ``Moonshine\`` folder (next to ``bin\``), or anywhere and pick ``moonshine.exe`` in Settings. Pick your game folder, press Auto settings, then Play. Needs Microsoft Edge WebView2 (included with Windows 11 and current Windows 10).
+          **Install:** put ``MoonshineLauncher.exe`` anywhere (next to your game folder, say). Pick your game folder in Settings, then either point Settings > Moonshine folder at a Moonshine package you have, or press Install to download and build Moonshine (needs Rust and Visual Studio Build Tools). Press Auto settings, then Play. Needs Microsoft Edge WebView2 (included with Windows 11 and current Windows 10). From v1.1.0 on, the launcher's Updates tab installs newer launchers itself.
 
           Shader/pipeline cache: **NONE** (the launcher does not change moonshine.exe).
 
